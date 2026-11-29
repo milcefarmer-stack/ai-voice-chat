@@ -5,7 +5,7 @@
 - 合成加全局锁(单引擎不支持并发),打断用 cancel 标志让原生层尽快停止;
 - 任一引擎初始化失败只标记不可用并记录原因,由上层回退云端,服务不挂。
 
-注意:sherpa-onnx Python 的 generate callback 返回【非零】表示停止生成(与 Node 版相反)。
+注意:sherpa-onnx Python 的 generate callback 返回【非零】表示继续生成,返回 0 表示停止。
 """
 
 from __future__ import annotations
@@ -248,14 +248,14 @@ class SherpaEngine:
         with self._tts_lock:
 
             def progress(samples, _progress: float) -> int:
-                if should_stop and should_stop():
-                    return 1  # 非零 = 停止生成
                 pcm = _f32_to_pcm16(samples, self._tts_cfg.gain)
                 if pcm:
                     if on_chunk:
                         on_chunk(pcm)
                     chunks.append(pcm)
-                return 0  # 零 = 继续
+                if should_stop and should_stop():
+                    return 0  # 0 = 停止生成
+                return 1  # 非零 = 继续生成
 
             audio = self._tts.generate(text, sid=self._tts_cfg.sid, speed=speed, callback=progress)
             if not chunks and len(audio.samples) > 0:
