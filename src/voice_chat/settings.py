@@ -20,12 +20,15 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 class ProviderChoice(Enum):
     LOCAL = "local"
     CLOUD = "cloud"
+    AUDIO8 = "audio8"
     NONE = "none"
 
 
 def resolve_provider(
     provider: str, *, local_ready: bool, cloud_available: bool
 ) -> ProviderChoice:
+    if provider == "audio8":
+        return ProviderChoice.AUDIO8
     if provider == "cloud":
         return ProviderChoice.CLOUD
     if provider == "local":
@@ -105,6 +108,9 @@ class TTSSettings:
     timeout_ms: int
     provider: str
     speed: float
+    audio8_url: str = "http://127.0.0.1:8077"
+    audio8_mode: str = "http"
+    audio8_voice: str = "default"
 
 
 @dataclass(frozen=True)
@@ -188,6 +194,9 @@ class Settings:
             timeout_ms=e.i("TTS_TIMEOUT_MS", 30_000),
             provider=e.s("TTS_PROVIDER", "auto").lower(),
             speed=_Env.clamp(e.n("TTS_SPEED", 1.0, positive=False), 0.25, 4.0),
+            audio8_url=e.s("TTS_AUDIO8_URL", "http://127.0.0.1:8077").rstrip("/"),
+            audio8_mode=e.s("TTS_AUDIO8_MODE", "http").lower(),
+            audio8_voice=e.s("TTS_AUDIO8_VOICE", "default"),
         )
         return cls(
             llm=llm,

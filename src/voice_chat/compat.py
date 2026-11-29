@@ -6,15 +6,24 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 from typing import Any
 
 import httpx
 from fastapi import HTTPException, UploadFile
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from loguru import logger
 
 from .history import HistoryStore
-from .services import SherpaEngine, effective_stt_provider, effective_tts_provider
+from .services import (
+    SherpaEngine,
+    _audio8_tokens,
+    audio8_health,
+    effective_stt_provider,
+    effective_tts_provider,
+)
+from .services.sherpa_engine import _decode_wav, _f32_to_pcm16
 from .settings import Settings, clamp_speed
 
 
@@ -32,6 +41,32 @@ class CompatApi:
         s, engine = self._settings, self._engine
         stt_provider = effective_stt_provider(s, engine)
         tts_provider = effective_tts_provider(s, engine)
+        if tts_provider == "audio8":
+            if s.tts.audio8_mode == "onnx01b":
+                tts_local_ready, tts_local_error, tts_sr = self._audio8_onnx_health(
+                    s.tts.audio8_url
+                )
+            else:
+                ok, err = audio8_health(s.tts.audio8_url)
+                tts_local_ready, tts_local_error = ok, (err or None)
+                tts_sr = 0
+                if ok:
+                    try:
+                        with httpx.Client(timeout=2.0) as client:
+                            tts_sr = int(
+                                client.get(f"{s.tts.audio8_url}/health")
+                                .json()
+                                .get("sample_rate")
+                                or 0
+                            )
+                    except Exception:  # noqa: BLE001
+                        tts_sr = 0
+        else:
+            tts_local_ready, tts_local_error, tts_sr = (
+                engine.tts_ready,
+                engine.status.tts_error,
+                engine.tts_sample_rate,
+            )
         return {
             "baseUrl": s.llm.base_url,
             "model": s.llm.model,
@@ -43,12 +78,22 @@ class CompatApi:
             "asrLocalError": engine.status.asr_error,
             "ttsAvailable": tts_provider != "none",
             "ttsProvider": tts_provider,
-            "ttsLocalReady": engine.tts_ready,
-            "ttsLocalError": engine.status.tts_error,
-            "ttsSampleRate": engine.tts_sample_rate or None,
+            "ttsLocalReady": tts_local_ready,
+            "ttsLocalError": tts_local_error,
+            "ttsSampleRate": tts_sr or None,
             "ttsModel": s.tts.model,
             "ttsVoice": s.tts.voice,
         }
+
+    def _audio8_onnx_health(self, url: str) -> tuple[bool, str | None, int]:
+        try:
+            with httpx.Client(timeout=2.0) as client:
+                resp = client.get(f"{url}/api/health")
+            if resp.status_code == 200:
+                return True, None, 44100
+            return False, f"HTTP {resp.status_code}", 0
+        except Exception as e:  # noqa: BLE001
+            return False, str(e), 0
 
     # ---------- /api/asr ----------
 
@@ -99,22 +144,60 @@ class CompatApi:
 
         if choice == "local-sherpa":
             if want_stream or fmt == "pcm":
-                chunks = await asyncio.to_thread(
-                    self._engine.generate_stream_sync, text, speed=speed
-                )
-                pcm = b"".join(chunks)
-                return Response(
-                    content=pcm,
+                async def pcm_stream():
+                    """chunked 流式:每合成一块 16bit PCM 就发一块。"""
+                    async for chunk in self._engine.generate_stream(text, speed=speed):
+                        if chunk:
+                            yield chunk
+
+                return StreamingResponse(
+                    pcm_stream(),
                     media_type="application/octet-stream",
                     headers={
                         "X-PCM-Sample-Rate": str(self._engine.tts_sample_rate),
                         "Cache-Control": "no-store",
+                        "X-Accel-Buffering": "no",
                     },
                 )
             # 非流式:本地引擎无 mp3 编码器,mp3 请求也回 WAV(旧版行为)
             wav = await asyncio.to_thread(self._engine.synthesize_wav, text, speed=speed)
             return Response(
                 content=wav, media_type="audio/wav", headers={"Cache-Control": "no-store"}
+            )
+
+        if choice == "audio8":
+            url = self._settings.tts.audio8_url
+            mode = self._settings.tts.audio8_mode
+            if mode == "onnx01b":
+                return await self._tts_audio8_onnx01b(url, text, speed, want_stream, fmt)
+            try:
+                async with httpx.AsyncClient(timeout=180) as client:
+                    resp = await client.post(
+                        f"{url}/tts", json={"text": text[:300], "speed": speed}
+                    )
+                if resp.status_code != 200:
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"Audio8 TTS 返回 {resp.status_code}: {resp.text[:200]}",
+                    )
+                sr = int(resp.headers.get("X-Sample-Rate") or 24000)
+            except HTTPException:
+                raise
+            except Exception as e:  # noqa: BLE001
+                raise HTTPException(
+                    status_code=502, detail=f"Audio8 TTS 服务不可用({url}):{e}"
+                ) from e
+            if want_stream or fmt == "pcm":
+                samples, _rate = _decode_wav(resp.content)
+                return Response(
+                    content=_f32_to_pcm16(samples),
+                    media_type="application/octet-stream",
+                    headers={"X-PCM-Sample-Rate": str(sr), "Cache-Control": "no-store"},
+                )
+            return Response(
+                content=resp.content,
+                media_type="audio/wav",
+                headers={"Cache-Control": "no-store"},
             )
 
         if not self._settings.cloud_tts_available:
@@ -161,6 +244,54 @@ class CompatApi:
             raise HTTPException(
                 status_code=502,
                 detail=f"语音合成请求失败({cfg.base_url}/audio/speech):{e}",
+            ) from e
+
+    async def _tts_audio8_onnx01b(
+        self, url: str, text: str, speed: float, want_stream: bool, fmt: str
+    ) -> Response:
+        """0.1B ONNX 运行时:流式接口拿 PCM,非流式拿 WAV。"""
+        voice = self._settings.tts.audio8_voice
+        try:
+            async with httpx.AsyncClient(timeout=180) as client:
+                resp = await client.post(
+                    f"{url}/api/tts",
+                    json={
+                        "text": text[:300],
+                        "voice_name": voice,
+                        "max_new_tokens": _audio8_tokens(text),
+                    },
+                )
+                if resp.status_code != 200:
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"Audio8 0.1B 返回 {resp.status_code}: {resp.text[:200]}",
+                    )
+                if want_stream or fmt == "pcm":
+                    samples, rate = _decode_wav(resp.content)
+                    return Response(
+                        content=_f32_to_pcm16(samples),
+                        media_type="application/octet-stream",
+                        headers={
+                            "X-PCM-Sample-Rate": str(rate or 44100),
+                            "Cache-Control": "no-store",
+                        },
+                    )
+                return Response(
+                    content=resp.content,
+                    media_type="audio/wav",
+                    headers={"Cache-Control": "no-store"},
+                )
+        except HTTPException:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(
+                status_code=502, detail=f"Audio8 0.1B 服务不可用({url}):{e}"
+            ) from e
+        except HTTPException:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(
+                status_code=502, detail=f"Audio8 0.1B 服务不可用({url}):{e}"
             ) from e
 
     # ---------- /api/history ----------

@@ -8,6 +8,8 @@ provider 语义与旧版一致:
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 from collections.abc import AsyncIterator
 from typing import Protocol
 
@@ -15,7 +17,7 @@ import httpx
 from loguru import logger
 
 from ..settings import ProviderChoice, Settings, resolve_provider
-from .sherpa_engine import SherpaEngine, pcm_to_wav
+from .sherpa_engine import SherpaEngine, _decode_wav, _f32_to_pcm16, pcm_to_wav
 
 INPUT_SAMPLE_RATE = 16000
 CLOUD_TTS_SAMPLE_RATE = 24000  # CosyVoice2 原生采样率(与旧版一致)
@@ -147,6 +149,117 @@ class SiliconFlowTTS:
 # ============ 工厂 ============
 
 
+class Audio8TTS:
+    """Audio8-TTS HTTP 客户端。
+
+    两种后端:
+    - mode=http (默认): ``serve.py`` 包 0.6B Realistic Air,``POST /tts`` 整句返回 WAV;
+    - mode=onnx01b: 官方 0.1B INT8 ONNX 运行时(``arktts_runtime``),走 ``/api/tts/stream``
+      NDJSON 流式出 16bit PCM,首包延迟低。
+    """
+
+    DEFAULT_SAMPLE_RATE = 24000
+
+    def __init__(
+        self, *, settings: Settings, speed: float | None = None, should_stop=None
+    ) -> None:
+        self._url = settings.tts.audio8_url
+        self._mode = settings.tts.audio8_mode
+        self._voice = settings.tts.audio8_voice
+        self._speed = speed or settings.tts.speed
+        self._should_stop = should_stop
+        self.sample_rate = 44100 if self._mode == "onnx01b" else self.DEFAULT_SAMPLE_RATE
+        if self._mode != "onnx01b":
+            ok, _err = audio8_health(self._url)
+            if ok:
+                try:
+                    with httpx.Client(timeout=2.0) as client:
+                        info = client.get(f"{self._url}/health").json()
+                    rate = int(info.get("sample_rate") or 0)
+                    if rate > 0:
+                        self.sample_rate = rate
+                except Exception:  # noqa: BLE001
+                    pass
+        self._client = httpx.AsyncClient(timeout=180)
+
+    async def speak(self, text: str):
+        if self._mode == "onnx01b":
+            async for chunk in self._speak_stream(text):
+                yield chunk
+            return
+        async for chunk in self._speak_wav(text):
+            yield chunk
+
+    async def _speak_wav(self, text: str):
+        body = {"text": text[:300], "speed": self._speed}
+        try:
+            resp = await self._client.post(f"{self._url}/tts", json=body)
+        except Exception as e:  # noqa: BLE001
+            raise RuntimeError(f"Audio8 TTS 服务不可用({self._url}):{e}") from e
+        if resp.status_code != 200:
+            detail = resp.text[:200] if resp.content else ""
+            raise RuntimeError(f"Audio8 TTS 返回 {resp.status_code}: {detail}")
+        samples, rate = _decode_wav(resp.content)
+        header_rate = resp.headers.get("X-Sample-Rate")
+        if header_rate and header_rate.isdigit():
+            self.sample_rate = int(header_rate)
+        elif rate:
+            self.sample_rate = rate
+        pcm = _f32_to_pcm16(samples)
+        step = 8192  # 4096 采样 ≈ 0.17s@24k
+        for i in range(0, len(pcm), step):
+            if self._should_stop and self._should_stop():
+                return
+            yield pcm[i : i + step]
+
+    async def _speak_stream(self, text: str):
+        """0.1B 运行时:调 /api/tts 整句拿 WAV,再切成 PCM 块。
+
+        实测其 /api/tts/stream 比整句慢 2-3 倍（逐块解码开销），所以不走流式。
+        """
+        body = {
+            "text": text[:300],
+            "voice_name": self._voice,
+            "max_new_tokens": _audio8_tokens(text),
+        }
+        try:
+            resp = await self._client.post(f"{self._url}/api/tts", json=body)
+        except Exception as e:  # noqa: BLE001
+            raise RuntimeError(f"Audio8 0.1B TTS 服务不可用({self._url}):{e}") from e
+        if resp.status_code != 200:
+            detail = resp.text[:200] if resp.content else ""
+            raise RuntimeError(f"Audio8 0.1B TTS 返回 {resp.status_code}: {detail}")
+        samples, rate = _decode_wav(resp.content)
+        if rate:
+            self.sample_rate = rate
+        pcm = _f32_to_pcm16(samples)
+        step = 8192
+        for i in range(0, len(pcm), step):
+            if self._should_stop and self._should_stop():
+                return
+            yield pcm[i : i + step]
+
+
+def _audio8_tokens(text: str) -> int:
+    """估算合适的 max_new_tokens。
+
+    0.1B 实测不出 EOS，会一直生成到上限（1 token = 2048/44100 ≈ 46ms）。
+    按每字~6 帧估算，夹在 [64, 384] 之间，避免生成十几秒垃圾首尾。
+    """
+    n = len("".join(ch for ch in text if not ch.isspace()))
+    return max(64, min(384, n * 6 + 16))
+
+
+def audio8_health(url: str, timeout: float = 1.5) -> tuple[bool, str]:
+    """探测 Audio8 微服务是否就绪;返回 (ok, 错误描述)。"""
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            resp = client.get(f"{url}/health")
+        return resp.status_code == 200, "" if resp.status_code == 200 else f"HTTP {resp.status_code}"
+    except Exception as e:  # noqa: BLE001
+        return False, str(e)
+
+
 def _stt_choice(settings: Settings, engine: SherpaEngine) -> ProviderChoice:
     return resolve_provider(
         settings.asr.provider,
@@ -181,6 +294,8 @@ def create_tts_service(
             return SherpaTTS(engine, settings=settings, speed=speed, should_stop=should_stop)
         case ProviderChoice.CLOUD:
             return SiliconFlowTTS(settings=settings, speed=speed, should_stop=should_stop)
+        case ProviderChoice.AUDIO8:
+            return Audio8TTS(settings=settings, speed=speed, should_stop=should_stop)
     logger.warning("[tts] 本地未就绪且未配置云端 Key,语音合成不可用")
     return None
 
@@ -190,6 +305,8 @@ def _provider_name(choice: ProviderChoice, fallback: str) -> str:
         return "local-sherpa"
     if choice is ProviderChoice.CLOUD:
         return "siliconflow"
+    if choice is ProviderChoice.AUDIO8:
+        return "audio8"
     return fallback
 
 
