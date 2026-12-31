@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>语音助手</title>
+  <style>
+    :root { color-scheme: dark; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      color: #eef1f7;
+      font-family: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+      background:
+        radial-gradient(700px 420px at 85% -10%, rgba(255, 92, 142, 0.22), transparent 62%),
+        radial-gradient(620px 400px at -10% 110%, rgba(96, 140, 255, 0.16), transparent 60%),
+        #0d0e14;
+      -webkit-app-region: drag;
+      user-select: none;
+    }
+    .orb {
+      display: grid;
+      place-items: center;
+      width: 84px;
+      height: 84px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #ff9a5a, #ff4f87);
+      box-shadow: 0 10px 34px rgba(255, 80, 130, 0.35);
+      animation: pulse 1.8s ease-in-out infinite;
+    }
+    .orb svg { width: 40px; height: 40px; }
+    h1 { margin: 0; font-size: 19px; font-weight: 650; letter-spacing: 0.5px; }
+    p { margin: -8px 0 0; font-size: 13px; color: #8a92a6; }
+    .error p { color: #ff9a9a; max-width: 320px; text-align: center; line-height: 1.6; }
+    @keyframes pulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(255, 110, 140, 0.35), 0 10px 34px rgba(255, 80, 130, 0.35); }
+      50% { box-shadow: 0 0 0 14px rgba(255, 110, 140, 0), 0 10px 34px rgba(255, 80, 130, 0.35); }
+    }
+  </style>
+</head>
+<body>
+  <div class="orb" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="9" y="2" width="6" height="12" rx="3" />
+      <path d="M5 10a7 7 0 0 0 14 0" />
+      <path d="M12 17v4" />
+      <path d="M8 21h8" />
+    </svg>
+  </div>
+  <h1>语音助手</h1>
+  <p id="hint">正在启动语音引擎…</p>
+  <script>
+    if (new URLSearchParams(location.search).has('error')) {
+      document.body.classList.add('error');
+      document.getElementById('hint').textContent =
+        '启动失败：请查看项目目录下 logs\\server.err.log，或在终端运行 npm start 查看报错。';
+    }
+  </script>
+</body>
+</html>

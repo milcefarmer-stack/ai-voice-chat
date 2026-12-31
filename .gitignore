@@ -21,3 +21,7 @@ __pycache__/
 frontend/dist/
 # 服务运行日志
 logs/
+# Electron 桌面应用打包产物（npm run app:build 生成）
+release/
+# 打包脚本从 assets 复制过去的图标副本
+desktop/icon.ico

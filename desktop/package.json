@@ -1,0 +1,8 @@
+{
+  "name": "voice-assistant",
+  "productName": "语音助手",
+  "version": "1.0.0",
+  "description": "本地 AI 语音对话桌面应用",
+  "main": "main.cjs",
+  "private": true
+}
