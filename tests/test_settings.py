@@ -43,6 +43,20 @@ def test_speed_clamped_to_legacy_range():
     assert Settings.from_env(_base(TTS_SPEED="abc")).tts.speed == 1.0
 
 
+def test_llm_thinking_mode_switch():
+    s = Settings.from_env(_base())
+    assert s.llm.thinking == "auto"
+    assert s.llm_thinking_disabled is False  # deepseek 默认不带思考
+    assert s.llm_thinking_enabled is False
+    on = Settings.from_env(_base(LLM_THINKING="on"))
+    assert on.llm_thinking_enabled is True
+    assert on.llm_thinking_disabled is False
+    off = Settings.from_env(_base(LLM_THINKING="off"))
+    assert off.llm_thinking_disabled is True
+    glm_auto = Settings.from_env(_base(LLM_MODEL="glm-5.2"))
+    assert glm_auto.llm_thinking_disabled is True
+
+
 def test_llm_penalties_default_and_override():
     s = Settings.from_env(_base())
     assert s.llm.frequency_penalty == 0.4

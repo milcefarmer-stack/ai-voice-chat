@@ -94,6 +94,8 @@ class LLMSettings:
     # 只在 OpenAI 或其他仍支持它们的兼容后端上有用;DeepSeek 上靠上下文提醒兜底。
     frequency_penalty: float = 0.4
     presence_penalty: float = 0.2
+    # 思考模式:auto(默认,仅 glm-* 关闭)/ on / off
+    thinking: str = "auto"
 
 
 @dataclass(frozen=True)
@@ -178,6 +180,7 @@ class Settings:
             ),
             frequency_penalty=_Env.clamp(e.n("LLM_FREQUENCY_PENALTY", 0.4, positive=False), 0.0, 2.0),
             presence_penalty=_Env.clamp(e.n("LLM_PRESENCE_PENALTY", 0.2, positive=False), 0.0, 2.0),
+            thinking=e.s("LLM_THINKING", "auto").strip().lower(),
         )
         asr = ASRSettings(
             api_key=e.s("ASR_API_KEY", llm_key),
@@ -216,7 +219,16 @@ class Settings:
     @property
     def llm_thinking_disabled(self) -> bool:
         """智谱 GLM 默认带思考,语音场景关闭以降低首字延迟(旧版行为)。"""
+        if self.llm.thinking == "off":
+            return True
+        if self.llm.thinking == "on":
+            return False
         return self.llm.model.startswith("glm-")
+
+    @property
+    def llm_thinking_enabled(self) -> bool:
+        """显式开启思考(LLM_THINKING=on):请求里带 thinking.type=enabled。"""
+        return self.llm.thinking == "on"
 
     @property
     def cloud_asr_available(self) -> bool:

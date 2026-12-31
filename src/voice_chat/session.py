@@ -96,11 +96,12 @@ class VoiceChatSession:
         cfg = self._settings.llm
         # pipecat 把 extra 顶层合并进 create() 调用;智谱的思考开关必须走
         # openai SDK 的 extra_body 通道才能落到请求体
-        extra = (
-            {"extra_body": {"thinking": {"type": "disabled"}}}
-            if self._settings.llm_thinking_disabled
-            else {}
-        )
+        if self._settings.llm_thinking_disabled:
+            extra = {"extra_body": {"thinking": {"type": "disabled"}}}
+        elif self._settings.llm_thinking_enabled:
+            extra = {"extra_body": {"thinking": {"type": "enabled"}}}
+        else:
+            extra = {}
         return OpenAILLMService(
             api_key=cfg.api_key or "not-needed",  # Ollama 等本地服务忽略鉴权
             base_url=cfg.base_url,
