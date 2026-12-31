@@ -2,7 +2,12 @@
 
 import pytest
 
-from voice_chat.pipeline import build_context, build_pipeline
+from voice_chat.pipeline import (
+    build_context,
+    build_pipeline,
+    make_latest_reminder,
+    with_latest_reminder,
+)
 from voice_chat.settings import Settings
 
 
@@ -81,6 +86,9 @@ def test_pipeline_builds_with_cloud_fallback(settings):
     assert _has(names, "SentenceTTSSpeaker")
     assert _has(names, "BotTextRelay")
     assert _idx(names, "UtteranceSTTService") < _idx(names, "LLMUserAggregator")
+    # 日期/地点元信息注入器夹在 user_aggregator 与 LLM 之间
+    assert _idx(names, "LLMUserAggregator") < _idx(names, "LatestReminderInjector")
+    assert _idx(names, "LatestReminderInjector") < _idx(names, "OpenAILLMService")
     assert _idx(names, "BotTextRelay") < _idx(names, "SentenceTTSSpeaker")
     assert aggregator.user() is not None and aggregator.assistant() is not None
 
@@ -91,6 +99,47 @@ def _has(names: list[str], prefix: str) -> bool:
 
 def _idx(names: list[str], prefix: str) -> int:
     return next(i for i, n in enumerate(names) if n.startswith(prefix))
+
+
+def test_latest_reminder_format():
+    from datetime import datetime
+
+    assert make_latest_reminder(datetime(2027, 1, 1, 9, 30)) == {
+        "role": "latest_reminder",
+        "content": "2027-01-01,星期五,香港,App,中文",
+    }
+
+
+def test_with_latest_reminder_replaces_old_and_sits_before_last_user():
+    from datetime import datetime
+
+    msgs = [
+        {"role": "system", "content": "你是小暖"},
+        {"role": "latest_reminder", "content": "旧日期"},
+        {"role": "user", "content": "旧问题"},
+        {"role": "assistant", "content": "旧回答"},
+        {"role": "user", "content": "今天几号"},
+    ]
+    out = with_latest_reminder(msgs, datetime(2027, 1, 1))
+    assert [m["role"] for m in out] == [
+        "system",
+        "user",
+        "assistant",
+        "latest_reminder",
+        "user",
+    ]
+    assert out[-2]["content"] == "2027-01-01,星期五,香港,App,中文"
+    assert out[-1]["content"] == "今天几号"
+    assert sum(1 for m in out if m["role"] == "latest_reminder") == 1
+
+
+def test_with_latest_reminder_without_user_inserts_nothing():
+    msgs = [
+        {"role": "system", "content": "你是小暖"},
+        {"role": "latest_reminder", "content": "旧日期"},
+    ]
+    out = with_latest_reminder(msgs)
+    assert [m["role"] for m in out] == ["system"]
 
 
 def test_context_seeds_system_prompt_and_history(settings):

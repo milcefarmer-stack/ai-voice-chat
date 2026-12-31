@@ -17,12 +17,14 @@ from __future__ import annotations
 
 import asyncio
 import re
+from datetime import datetime, timedelta, timezone
 
 from loguru import logger
 from pipecat.frames.frames import (
     ErrorFrame,
     Frame,
     InterruptionFrame,
+    LLMContextFrame,
     LLMFullResponseEndFrame,
     LLMFullResponseStartFrame,
     LLMTextFrame,
@@ -426,6 +428,58 @@ def build_context(
     return LLMContext(messages=messages)
 
 
+# ---------- DeepSeek latest_reminder(日期/地点/平台/语言元信息) ----------
+
+_WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
+REMINDER_LOCATION = "香港"
+REMINDER_PLATFORM = "App"  # DeepSeek 只认 Web / App
+REMINDER_LANGUAGE = "中文"
+
+try:  # 主机时钟可能是 UTC,日期要按用户所在时区(香港 UTC+8)算
+    from zoneinfo import ZoneInfo
+
+    _USER_TZ = ZoneInfo("Asia/Shanghai")
+except Exception:  # noqa: BLE001 — Windows 缺 tzdata 时退回固定 +8
+    _USER_TZ = timezone(timedelta(hours=8))
+
+
+def make_latest_reminder(now: datetime | None = None) -> dict:
+    """DeepSeek 扩展消息:内容格式固定 <date>,<weekday>,<location>,<platform>,<language>。"""
+    now = now or datetime.now(_USER_TZ)
+    content = ",".join(
+        (
+            f"{now:%Y-%m-%d}",
+            _WEEKDAYS[now.weekday()],
+            REMINDER_LOCATION,
+            REMINDER_PLATFORM,
+            REMINDER_LANGUAGE,
+        )
+    )
+    return {"role": "latest_reminder", "content": content}
+
+
+def with_latest_reminder(messages: list[dict], now: datetime | None = None) -> list[dict]:
+    """把最新一条 latest_reminder 插到最后一条 user 消息紧前面(旧的删掉,防日期过期)。
+
+    DeepSeek 要求 latest_reminder 必须紧跟 user 消息,否则 400;没有 user 消息时不插。
+    """
+    kept = [m for m in messages if m.get("role") != "latest_reminder"]
+    idx = next((i for i in range(len(kept) - 1, -1, -1) if kept[i].get("role") == "user"), None)
+    if idx is None:
+        return kept
+    return kept[:idx] + [make_latest_reminder(now)] + kept[idx:]
+
+
+class LatestReminderInjector(FrameProcessor):
+    """每次 LLM 调用前刷新 latest_reminder:让模型知道此刻日期/地点/平台/语言。"""
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
+        await super().process_frame(frame, direction)
+        if isinstance(frame, LLMContextFrame):
+            frame.context.set_messages(with_latest_reminder(frame.context.get_messages()))
+        await self.push_frame(frame, direction)
+
+
 def build_pipeline(
     *,
     settings: Settings,
@@ -457,6 +511,7 @@ def build_pipeline(
         processors.append(UtteranceSTTService(stt))
     processors += [
         aggregator.user(),
+        LatestReminderInjector(),
         llm,
         BotTextRelay(),
     ]
