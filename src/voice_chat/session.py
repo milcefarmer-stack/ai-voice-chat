@@ -49,6 +49,14 @@ class VoiceChatSession:
         )
 
         context: LLMContext = build_context(settings, history, summary)
+        sys_count = sum(1 for m in context.messages if m.get("role") == "system")
+        logger.info(
+            "[session] 上下文 %d 条: system %d(人设/摘要/临时提醒) + 对话 %d(历史+摘要=%s)",
+            len(context.messages),
+            sys_count,
+            len(context.messages) - sys_count,
+            bool(summary.strip()),
+        )
         llm = self._build_llm()
         pipeline, _aggregator = build_pipeline(
             settings=settings,

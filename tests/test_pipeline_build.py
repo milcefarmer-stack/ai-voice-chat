@@ -156,6 +156,28 @@ def test_context_no_reminder_when_replies_differ(settings):
     assert all("换个说法" not in m["content"] for m in ctx.messages)
 
 
+def test_context_adds_reminder_when_last_reply_reuses_old_phrases(settings):
+    history = [
+        {"role": "assistant", "content": "上班确实累呀,一天坐八小时,朋友也难找。"},
+        {"role": "user", "content": "嗯。"},
+        {"role": "assistant", "content": "那你平时怎么放松呀？"},
+        {"role": "user", "content": "还好。"},
+        {"role": "assistant", "content": "上班确实累呀,坐一天八小时真的挺闷的。"},
+    ]
+    ctx = build_context(settings, history)
+    assert ctx.messages[-1]["role"] == "system"
+    assert "换个说法" in ctx.messages[-1]["content"]
+
+
+def test_context_adds_stop_topic_reminder(settings):
+    history = [
+        {"role": "assistant", "content": "上班确实挺累的。"},
+        {"role": "user", "content": "行了，别说这个了，我喝川贝枇杷膏要吐。"},
+    ]
+    ctx = build_context(settings, history)
+    assert any(m["role"] == "system" and "别再提" in m["content"] for m in ctx.messages)
+
+
 def test_context_drops_punctuation_only_noise(settings):
     history = [
         {"role": "user", "content": "."},

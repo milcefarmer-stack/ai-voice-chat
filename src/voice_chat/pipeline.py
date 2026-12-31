@@ -329,7 +329,17 @@ SUMMARY_PREFIX = "以下是更早聊天的背景资料,只用来理解语境,不
 SUMMARY_SUFFIX = "\n(除非用户主动问起相关的旧事,否则自然接着当下的话说就好)"
 # 只在「检测到复读」时临时补的一句提醒,不写进 system prompt、也不是每轮都发
 REPEAT_REMINDER = (
-    "你上一轮的回复和之前那句很像。这一轮换个说法,直接接对方现在说的话,别再重复上一句。"
+    "你最近几轮反复用相似的说法(甚至把对方刚说过的处境换词说回来)。"
+    "这一轮换个说法,直接接对方现在说的这句,别再复述上一句或旧内容。"
+)
+# 用户明确表示不想再聊前面的事时补的提醒
+STOP_TOPIC_REMINDER = (
+    "对方刚说不想聊前面那件事了,同意一句就带过,别再提那件事的内容,顺着他的新话题走。"
+)
+_STOP_TOPIC_RE = re.compile(
+    r"(别|不要|甭|不用)\s*(再)?(说|讲|提|聊)|"
+    r"(不想|别再)\s*(聊|说|讲|提)|"
+    r"不讲这个|不说这个|别说认识|换个话题|说点别的"
 )
 
 # 识别里的纯标点/语气噪音(如 ".", "嗯。", "…")不算对话内容,不进上下文,
@@ -367,14 +377,25 @@ def _looks_like_repeat(prev: str, last: str) -> bool:
     return False
 
 
+def _repeats_earlier_phrases(earlier: list[str], last: str, n: int = 4, min_hits: int = 2) -> bool:
+    """最近这条助手回复里,是否成段复用了更早回复里的说法(模板句/旧处境)。"""
+    text = _bare(last)
+    if len(text) < n or not earlier:
+        return False
+    pool = "".join(_bare(t) for t in earlier)
+    grams = {text[i : i + n] for i in range(len(text) - n + 1)}
+    hits = {g for g in grams if g in pool}
+    return len(hits) >= min_hits
+
+
 def build_context(
     settings: Settings, history: list[dict], summary: str | None = None
 ) -> LLMContext:
     """会话上下文:用户人设原样 + 旧对话摘要 + 最近 CONTEXT_MESSAGES 条原话。
 
     不在 system prompt 里堆纪律:人设保持原样(高优先级只放「你是谁」),
-    复读抑制主要靠采样 penalty;只有最近两句助手回复明显重复时,
-    才在末尾临时补一句提醒。
+    复读抑制主要靠采样 penalty;只有嗅到复读迹象(最近回复复用了更早回复的
+    说法,或用户明确说「别说了/不说这个」)才在末尾临时补一句提醒。
     """
     messages: list[dict] = [{"role": "system", "content": settings.llm.system_prompt}]
     if summary and summary.strip():
@@ -392,10 +413,16 @@ def build_context(
     recent = valid[-CONTEXT_MESSAGES:]
     messages += recent
     assistant_texts = [m["content"] for m in recent if m["role"] == "assistant"]
-    if len(assistant_texts) >= 2 and _looks_like_repeat(
-        assistant_texts[-2], assistant_texts[-1]
-    ):
+    user_texts = [m["content"] for m in recent if m["role"] == "user"]
+    repeat = False
+    if len(assistant_texts) >= 2:
+        repeat = _looks_like_repeat(
+            assistant_texts[-2], assistant_texts[-1]
+        ) or _repeats_earlier_phrases(assistant_texts[:-1], assistant_texts[-1])
+    if repeat:
         messages.append({"role": "system", "content": REPEAT_REMINDER})
+    if user_texts and _STOP_TOPIC_RE.search(user_texts[-1]):
+        messages.append({"role": "system", "content": STOP_TOPIC_REMINDER})
     return LLMContext(messages=messages)
 
 
