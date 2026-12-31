@@ -99,6 +99,8 @@ class VoiceChatSession:
             settings=OpenAILLMService.Settings(
                 model=cfg.model,
                 max_tokens=cfg.max_tokens,
+                frequency_penalty=cfg.frequency_penalty,
+                presence_penalty=cfg.presence_penalty,
                 extra=extra,
             ),
         )

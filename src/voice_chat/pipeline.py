@@ -336,9 +336,19 @@ SUMMARY_SUFFIX = (
 BEHAVIOR_RULES = (
     "\n对话纪律:每一轮只顺着用户刚说的内容接话,跟着他换话题;"
     "不要主动重提之前聊过的事,不要把话题拉回旧话题;"
-    "不要重复上一轮说过的句子或开头;"
+    "不要复述用户刚说过的原话(比如「坐一整天确实累」这种把对方的话换个说法说回来);"
+    "不要重复自己上一轮说过的句子、开头或固定句式;"
+    "每轮回答都要带出新内容或新问题,共情一句带过就行,别把同一件事反复念叨;"
     "用户否认或纠正时立刻接受,按他现在的说法继续。"
 )
+
+# 识别里的纯标点/语气噪音(如 ".", "嗯。", "…")不算对话内容,不进上下文,
+# 否则模型会以为对方一直在嗯嗯啊啊,跟着复读。
+_WORD_RE = re.compile(r"[\u4e00-\u9fffA-Za-z0-9]")
+
+
+def _meaningful_message(text: str) -> bool:
+    return bool(_WORD_RE.search(text or ""))
 
 
 def build_context(
@@ -355,7 +365,10 @@ def build_context(
     valid = [
         {"role": m["role"], "content": m["content"]}
         for m in history
-        if isinstance(m, dict) and m.get("role") in ("user", "assistant") and m.get("content")
+        if isinstance(m, dict)
+        and m.get("role") in ("user", "assistant")
+        and isinstance(m.get("content"), str)
+        and _meaningful_message(m["content"])
     ]
     messages += valid[-CONTEXT_MESSAGES:]
     return LLMContext(messages=messages)

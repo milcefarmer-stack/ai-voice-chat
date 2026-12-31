@@ -88,6 +88,10 @@ class LLMSettings:
     max_tokens: int
     timeout_ms: int
     system_prompt: str
+    # 重复抑制(OpenAI 兼容参数):频次惩罚压「同一个词/短语反复出现」,
+    # 存在惩罚压「整段套话翻来覆去」;默认给一点余量,可被 env 覆盖。
+    frequency_penalty: float = 0.4
+    presence_penalty: float = 0.2
 
 
 @dataclass(frozen=True)
@@ -170,6 +174,8 @@ class Settings:
                 "你是一个友好的语音助手，请用简洁、口语化的中文回答，单次回答不超过 100 字。"
                 "不要使用表情符号、Markdown 标记或特殊符号。",
             ),
+            frequency_penalty=_Env.clamp(e.n("LLM_FREQUENCY_PENALTY", 0.4, positive=False), 0.0, 2.0),
+            presence_penalty=_Env.clamp(e.n("LLM_PRESENCE_PENALTY", 0.2, positive=False), 0.0, 2.0),
         )
         asr = ASRSettings(
             api_key=e.s("ASR_API_KEY", llm_key),

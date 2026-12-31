@@ -43,6 +43,15 @@ def test_speed_clamped_to_legacy_range():
     assert Settings.from_env(_base(TTS_SPEED="abc")).tts.speed == 1.0
 
 
+def test_llm_penalties_default_and_override():
+    s = Settings.from_env(_base())
+    assert s.llm.frequency_penalty == 0.4
+    assert s.llm.presence_penalty == 0.2
+    s2 = Settings.from_env(_base(LLM_FREQUENCY_PENALTY="0", LLM_PRESENCE_PENALTY="9"))
+    assert s2.llm.frequency_penalty == 0.0
+    assert s2.llm.presence_penalty == 2.0
+
+
 def test_llm_max_tokens_invalid_falls_back():
     assert Settings.from_env(_base(LLM_MAX_TOKENS="x")).llm.max_tokens == 200
     assert Settings.from_env(_base(LLM_MAX_TOKENS="-5")).llm.max_tokens == 200

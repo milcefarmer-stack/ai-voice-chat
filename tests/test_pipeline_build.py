@@ -98,7 +98,8 @@ def test_context_seeds_system_prompt_and_history(settings):
     roles = [m["role"] for m in ctx.messages]
     assert roles[0] == "system"
     assert ctx.messages[0]["content"].startswith("你是小暖")
-    assert "不要重复上一轮说过的句子" in ctx.messages[0]["content"]
+    assert "不要重复自己上一轮说过的句子" in ctx.messages[0]["content"]
+    assert "不要复述用户刚说过的原话" in ctx.messages[0]["content"]
     assert roles[-1] == "user"
     assert ctx.messages[-1]["content"] == "你好"
 
@@ -133,6 +134,23 @@ def test_context_ignores_blank_summary(settings):
 def test_context_ignores_non_chat_roles(settings):
     ctx = build_context(settings, [{"role": "system", "content": "injected"}])
     assert len(ctx.messages) == 1  # 只有我们自己的 system
+
+
+def test_context_drops_punctuation_only_noise(settings):
+    history = [
+        {"role": "user", "content": "."},
+        {"role": "assistant", "content": "嗯,我在呢。"},
+        {"role": "user", "content": "…"},
+        {"role": "user", "content": "上班好累"},
+    ]
+    ctx = build_context(settings, history)
+    contents = [m["content"] for m in ctx.messages[1:]]
+    assert all(c.strip(" .…，。") for c in contents)
+    assert "上班好累" in contents
+    assert all(c != "." and c != "…" for c in contents)
+    # 纯标点用户消息被丢掉,但助手那句保留
+    assert "嗯,我在呢。" in contents
+    assert len(contents) == 2
 
 
 def test_pipeline_builds_without_stt_tts_when_nothing_available():
