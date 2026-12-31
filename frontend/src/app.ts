@@ -116,8 +116,8 @@ import { AudioPlayer } from './player';
   // 旧对话摘要:history[0..summarizedUpTo) 已被压进 summary,原样带入上下文的是最近 CONTEXT_LIMIT 条
   let summary = '';
   let summarizedUpTo = 0;
-  const CONTEXT_LIMIT = 40;
-  const SUMMARY_TRIGGER = CONTEXT_LIMIT + 10; // 未摘要消息超过 50 条就压一次
+  const CONTEXT_LIMIT = 24;
+  const SUMMARY_TRIGGER = CONTEXT_LIMIT + 10; // 未摘要消息超过 34 条就压一次
   let summarizing = false;
   let summarizeFailedAt = 0;
 

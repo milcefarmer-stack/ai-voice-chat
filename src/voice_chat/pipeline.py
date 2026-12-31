@@ -344,7 +344,7 @@ class SentenceTTSSpeaker(FrameProcessor):
         await self._queue.join()
 
 
-CONTEXT_MESSAGES = 40  # 原样带入上下文的最近消息条数(约 20 轮对话)
+CONTEXT_MESSAGES = 24  # 原样带入上下文的最近消息条数(约 12 轮对话)
 SUMMARY_PREFIX = "以下是更早聊天的背景资料,只用来理解语境,不需要主动提起:\n"
 SUMMARY_SUFFIX = "\n(除非用户主动问起相关的旧事,否则自然接着当下的话说就好)"
 # 只在「检测到复读」时临时补的一句提醒,不写进 system prompt、也不是每轮都发
