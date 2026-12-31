@@ -325,16 +325,33 @@ class SentenceTTSSpeaker(FrameProcessor):
 
 
 CONTEXT_MESSAGES = 40  # 原样带入上下文的最近消息条数(约 20 轮对话)
-SUMMARY_PREFIX = "以下是更早之前对话的摘要(供你回忆,不要主动复述):\n"
+SUMMARY_PREFIX = (
+    "以下是更早聊天的背景资料,只用来理解语境,不需要主动提起:\n"
+)
+SUMMARY_SUFFIX = (
+    "\n(除非用户主动问起相关的事,否则不要提到这些旧内容,"
+    "不要用它们把话题拐回去,也不要说「你之前说过」「我记得」)"
+)
+# 附加在用户自定义人设之后的行为约束:专治「翻旧账/复读/不跟话题」的机械回答
+BEHAVIOR_RULES = (
+    "\n对话纪律:每一轮只顺着用户刚说的内容接话,跟着他换话题;"
+    "不要主动重提之前聊过的事,不要把话题拉回旧话题;"
+    "不要重复上一轮说过的句子或开头;"
+    "用户否认或纠正时立刻接受,按他现在的说法继续。"
+)
 
 
 def build_context(
     settings: Settings, history: list[dict], summary: str | None = None
 ) -> LLMContext:
     """会话上下文:系统提示 + 旧对话摘要 + 最近 CONTEXT_MESSAGES 条原话。"""
-    messages: list[dict] = [{"role": "system", "content": settings.llm.system_prompt}]
+    messages: list[dict] = [
+        {"role": "system", "content": settings.llm.system_prompt + BEHAVIOR_RULES}
+    ]
     if summary and summary.strip():
-        messages.append({"role": "system", "content": SUMMARY_PREFIX + summary.strip()})
+        messages.append(
+            {"role": "system", "content": SUMMARY_PREFIX + summary.strip() + SUMMARY_SUFFIX}
+        )
     valid = [
         {"role": m["role"], "content": m["content"]}
         for m in history

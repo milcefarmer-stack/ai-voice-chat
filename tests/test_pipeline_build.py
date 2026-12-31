@@ -97,7 +97,8 @@ def test_context_seeds_system_prompt_and_history(settings):
     _, _, ctx = _make(settings)
     roles = [m["role"] for m in ctx.messages]
     assert roles[0] == "system"
-    assert ctx.messages[0]["content"] == "你是小暖"
+    assert ctx.messages[0]["content"].startswith("你是小暖")
+    assert "不要重复上一轮说过的句子" in ctx.messages[0]["content"]
     assert roles[-1] == "user"
     assert ctx.messages[-1]["content"] == "你好"
 
@@ -117,6 +118,9 @@ def test_context_prepends_summary_before_recent_messages(settings):
     roles = [m["role"] for m in ctx.messages]
     assert roles[:3] == ["system", "system", "user"]
     assert "用户喜欢喝美式。" in ctx.messages[1]["content"]
+    # 摘要只作背景,不能诱导模型主动翻旧账
+    assert "不需要主动提起" in ctx.messages[1]["content"]
+    assert "不要用它们把话题拐回去" in ctx.messages[1]["content"]
     assert ctx.messages[2]["content"] == "m0"
     assert len(ctx.messages) == 42
 

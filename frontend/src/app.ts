@@ -893,11 +893,14 @@ import { AudioPlayer } from './player';
       onVADMisfire,
       onSpeechEnd,
       onError: onVadError,
-      // 低延迟 + 防自打断调优(沿用旧版);前补白加大以覆盖首音节
-      redemptionMs: 500,
-      preSpeechPadMs: 500,
-      minSpeechMs: 300,
+      // 停顿容忍:redemptionMs 是「说完后要静默多久才判定话轮结束」。
+      // 500ms 太急,人说话中间换气/找词就会被切断,改成从容的 1200ms;
+      // 前补白 800ms 覆盖首音节,minSpeechMs 400ms 过滤咳嗽/杂音。
+      redemptionMs: 1200,
+      preSpeechPadMs: 800,
+      minSpeechMs: 400,
     });
+    log('info', 'VAD 参数: 静默判定 1200ms / 前补白 800ms / 最短语音 400ms');
   }
 
   // ---------- VAD 初始化 ----------
