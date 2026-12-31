@@ -8,39 +8,46 @@ from voice_chat.main import create_app
 from voice_chat.settings import Settings
 
 
-class FakeEngine:
-    """CompatApi 所需的鸭子类型引擎,不触碰 sherpa。"""
+class FakeAsrEngine:
+    """CompatApi 所需的鸭子类型识别引擎,不触碰 sherpa。"""
 
-    def __init__(self, *, asr_ready: bool = True, tts_ready: bool = True) -> None:
+    def __init__(self, *, asr_ready: bool = True) -> None:
         self._asr_ready = asr_ready
-        self._tts_ready = tts_ready
-        self.tts_sample_rate = 44100
 
     @property
     def asr_ready(self) -> bool:
         return self._asr_ready
 
-    @property
-    def tts_ready(self) -> bool:
-        return self._tts_ready
-
     class _Status:
         asr_error = None
-        tts_error = None
 
     @property
-    def status(self) -> "FakeEngine._Status":
-        return FakeEngine._Status()
+    def status(self) -> "FakeAsrEngine._Status":
+        return FakeAsrEngine._Status()
 
     def transcribe_wav(self, wav: bytes) -> str:
         return "你好测试"
 
-    def generate_stream_sync(self, text, *, speed=1.0, should_stop=None, on_chunk=None):
-        if on_chunk:
-            on_chunk(b"\x00\x01" * 100)
-        return [b"\x00\x01" * 100]
 
-    def synthesize_wav(self, text, *, speed=1.0) -> bytes:
+class FakeTtsEngine:
+    """鸭子类型合成引擎(对应 MiliEngine 的对外接口)。"""
+
+    def __init__(self, *, ready: bool = True) -> None:
+        self._ready = ready
+        self.sample_rate = 44100
+
+    @property
+    def ready(self) -> bool:
+        return self._ready
+
+    @property
+    def error(self) -> str | None:
+        return None
+
+    async def generate_stream(self, text, *, speed=1.0, voice=None, should_stop=None):
+        yield b"\x00\x01" * 100
+
+    def synthesize_wav(self, text, *, speed=1.0, voice=None) -> bytes:
         return b"RIFF-fake-wav-bytes"
 
 
@@ -49,7 +56,8 @@ def client(tmp_path):
     settings = Settings.from_env({"LLM_API_KEY": ""})  # 无云端 Key → 全走本地
     app = create_app(
         settings,
-        engine=FakeEngine(),
+        engine=FakeAsrEngine(),
+        tts_engine=FakeTtsEngine(),
         store=HistoryStore(data_dir=tmp_path / "data"),
     )
     return TestClient(app)
@@ -58,10 +66,12 @@ def client(tmp_path):
 def test_config_payload(client):
     cfg = client.get("/api/config").json()
     assert cfg["asrProvider"] == "local-sherpa"
-    assert cfg["ttsProvider"] == "local-sherpa"
+    assert cfg["ttsProvider"] == "local-mili"
     assert cfg["asrLocalReady"] is True
     assert cfg["ttsAvailable"] is True
     assert cfg["ttsSampleRate"] == 44100
+    assert cfg["ttsModel"] == "mili-tts"
+    assert cfg["ttsVoice"] == "suqing"
     assert cfg["useOllama"] is True
 
 
@@ -114,9 +124,33 @@ def test_tts_without_any_engine_returns_500(tmp_path):
     settings = Settings.from_env({"LLM_API_KEY": ""})
     app = create_app(
         settings,
-        engine=FakeEngine(asr_ready=False, tts_ready=False),
+        engine=FakeAsrEngine(asr_ready=False),
+        tts_engine=FakeTtsEngine(ready=False),
         store=HistoryStore(data_dir=tmp_path / "data"),
     )
     client = TestClient(app)
     assert client.post("/api/tts", json={"text": "你好"}).status_code == 500
     assert "未配置云端" in client.post("/api/tts", json={"text": "你好"}).json()["detail"]
+
+
+def test_client_log_appends_lines(client, tmp_path, monkeypatch):
+    import voice_chat.compat as compat_module
+
+    monkeypatch.setattr(compat_module, "LOG_DIR", tmp_path / "logs")
+    r = client.post(
+        "/api/client-log",
+        json={
+            "entries": [
+                {"ts": "2026-01-01 00:00:01.000", "level": "info", "msg": "启动"},
+                {"ts": "2026-01-01 00:00:02.000", "level": "warn", "msg": "麦克风无信号"},
+            ]
+        },
+    )
+    assert r.status_code == 200
+    assert r.json() == {"ok": True, "written": 2}
+    text = (tmp_path / "logs" / "frontend.log").read_text(encoding="utf-8")
+    assert "INFO  启动" in text
+    assert "WARN  麦克风无信号" in text
+
+    # 空批次不报错也不落盘
+    assert client.post("/api/client-log", json={"entries": []}).json()["ok"] is False

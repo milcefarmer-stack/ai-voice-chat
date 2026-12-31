@@ -1,6 +1,6 @@
 # ai-voice-chat API 参考
 
-本地服务：`http://localhost:3000`。ASR/TTS 默认走**本地 sherpa-onnx 离线引擎**（无需任何 Key）；LLM 需要 `.env` 里的云端 Key（或本地 Ollama）。
+本地服务：`http://localhost:3000`。ASR 默认走**本地 sherpa-onnx SenseVoice**、TTS 默认走**本地 mili-tts**（都是离线引擎，无需任何 Key）；LLM 需要 `.env` 里的云端 Key（或本地 Ollama）。
 
 ## GET /api/config
 
@@ -13,14 +13,15 @@
   "hasKey": true,
   "asrProvider": "local-sherpa",
   "asrLocalReady": true,
-  "ttsProvider": "local-sherpa",
+  "ttsProvider": "local-mili",
   "ttsLocalReady": true,
-  "ttsSampleRate": 44100,
+  "ttsSampleRate": 24000,
   "ttsAvailable": true
 }
 ```
 
-`asrProvider` / `ttsProvider` 取值：`local-sherpa`（本地离线，默认优先）、`siliconflow`（云端回退）、`browser`（仅 ASR，浏览器自带识别）。
+`asrProvider` 取值：`local-sherpa`（本地 sherpa-onnx SenseVoice，默认优先）、`siliconflow`（云端回退）、`browser`（浏览器自带识别）。
+`ttsProvider` 取值：`local-mili`（本地 mili-tts，默认优先）、`siliconflow`（云端回退）、`audio8`（Audio8 服务）、`none`（不可用）。
 
 ## POST /api/tts — 文本转语音
 
@@ -33,7 +34,7 @@
 | 字段 | 说明 |
 |---|---|
 | `text` | 必填，待合成文本（≤200 字） |
-| `stream` | `true`=流式 PCM（16bit 裸流，采样率看响应头 `X-PCM-Sample-Rate`：本地 44100 / 云端 24000）；`false`=一次性返回 |
+| `stream` | `true`=流式 PCM（16bit 裸流，采样率看响应头 `X-PCM-Sample-Rate`：本地 mili-tts 24000 / 云端 24000）；`false`=一次性返回 |
 | `format` | 非流式时可选 `wav` / `mp3`（默认 mp3；本地引擎无 mp3 编码器，请求 mp3 也会返回 wav 容器） |
 | `speed` | 语速 0.25~4.0，默认取 `.env` 的 `TTS_SPEED` |
 

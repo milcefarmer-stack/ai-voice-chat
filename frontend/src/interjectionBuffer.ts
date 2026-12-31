@@ -1,6 +1,7 @@
 /**
  * 短插话合并缓冲(纯逻辑):短插话的音频先攒着,
- * 合并窗口内来了下一句就拼在一起送识别;超时没等到就丢弃。
+ * 合并窗口内来了下一句就拼在一起送识别;
+ * 超时没等到下一句时由 onExpire 决定去向(取走送识别 / 丢弃),缓冲本身不擅自清空。
  */
 
 import type { Timers } from './interruption';
@@ -49,7 +50,7 @@ export class InterjectionBuffer {
     this.cancelExpire();
     this.expireTimer = this.timers.setTimeout(() => {
       this.expireTimer = null;
-      this.chunks = [];
+      // 不清空:由 onExpire 调用 take() 决定是送识别还是丢弃
       this.onExpire();
     }, this.timeoutMs);
   }

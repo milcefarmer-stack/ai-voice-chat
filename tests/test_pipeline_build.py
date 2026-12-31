@@ -18,10 +18,17 @@ def settings() -> Settings:
 
 
 class _FakeEngine:
-    """无模型的假引擎:cloud provider 会被选中,本地引擎不参与。"""
+    """无模型的假识别引擎:cloud provider 会被选中,本地引擎不参与。"""
 
     asr_ready = False
-    tts_ready = False
+
+
+class _FakeTtsEngine:
+    """无模型的假合成引擎:mili-tts 未就绪。"""
+
+    ready = False
+    error = None
+    sample_rate = 24000
 
 
 class _FakeTransport:
@@ -56,6 +63,7 @@ def _make(settings):
     pipeline, aggregator = build_pipeline(
         settings=settings,
         engine=_FakeEngine(),
+        tts_engine=_FakeTtsEngine(),
         transport=transport,
         context=context,
         llm=llm,
@@ -117,6 +125,7 @@ def test_pipeline_builds_without_stt_tts_when_nothing_available():
     pipeline, _agg = build_pipeline(
         settings=settings,
         engine=_FakeEngine(),
+        tts_engine=_FakeTtsEngine(),
         transport=_FakeTransport(),
         context=build_context(settings, []),
         llm=OpenAILLMService(

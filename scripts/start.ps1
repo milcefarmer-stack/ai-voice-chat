@@ -97,7 +97,7 @@ if ($ready) {
   Write-Host "✅ 服务已启动: http://localhost:$Port （PID $($proc.Id)，pipecat 管线）"
   Write-Host "   LLM: $($cfg.model) / 识别: $($cfg.asrProvider) / 合成: $($cfg.ttsProvider)"
   if ($cfg.asrProvider -eq 'local-sherpa' -and -not $cfg.asrLocalReady) { Write-Host '   本地 ASR 模型加载中，几秒后就绪…' }
-  if ($cfg.ttsProvider -eq 'local-sherpa' -and -not $cfg.ttsLocalReady) { Write-Host '   本地 TTS 模型加载中，几秒后就绪…' }
+  if ($cfg.ttsProvider -eq 'local-mili' -and -not $cfg.ttsLocalReady) { Write-Host '   本地 mili-tts 模型加载中，几秒后就绪…' }
   Write-Host "   停止: npm run stop"
 } else {
   Write-Host "⚠️ 启动后未响应，请用前台模式看日志：npm run dev"

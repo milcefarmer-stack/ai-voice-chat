@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .compat import CompatApi
 from .history import HistoryStore
-from .services import SherpaEngine
+from .services import MiliEngine, SherpaEngine
 from .session import VoiceChatSession
 from .settings import PROJECT_ROOT, Settings
 
@@ -28,21 +28,32 @@ def create_app(
     settings: Settings | None = None,
     *,
     engine: SherpaEngine | None = None,
+    tts_engine: MiliEngine | None = None,
     store: HistoryStore | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     own_engine = engine is None
     engine = engine or SherpaEngine(settings)
+    own_tts_engine = tts_engine is None
+    tts_engine = tts_engine or MiliEngine(settings.mili_tts)
     store = store or HistoryStore()
-    compat = CompatApi(settings, engine, store)
+    compat = CompatApi(settings, engine, tts_engine, store)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        if own_engine:  # 测试注入的假引擎不初始化
-            status = engine.initialize()  # 模型加载放在启动阶段,首请求无冷启动
-            if status.tts_ready:
-                engine.warmup(settings.sherpa_tts.warmup_text)
-        yield
+        # 模型加载放在启动阶段,首请求无冷启动;测试注入的假引擎不初始化
+        if own_engine:
+            engine.initialize()
+            engine.warmup()
+        if own_tts_engine:
+            tts_engine.initialize()
+            if tts_engine.ready:
+                tts_engine.warmup(settings.mili_tts.warmup_text)
+        try:
+            yield
+        finally:
+            if own_tts_engine:
+                tts_engine.close()
 
     app = FastAPI(title="ai-voice-chat (pipecat)", lifespan=lifespan)
 
@@ -50,7 +61,7 @@ def create_app(
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket) -> None:
         await ws.accept()
-        session = VoiceChatSession(settings, engine)
+        session = VoiceChatSession(settings, engine, tts_engine)
         try:
             await session.run(ws)
         except WebSocketDisconnect:
@@ -84,6 +95,10 @@ def create_app(
     @app.delete("/api/history/{session_id}")
     def api_history_delete(session_id: str) -> dict:
         return compat.history_delete(session_id)
+
+    @app.post("/api/client-log")
+    def api_client_log(body: Annotated[dict, Body()] = None) -> dict:
+        return compat.client_log(body or {})
 
     # ---------- 静态托管(前端构建产物 + VAD/ONNX vendor 资源) ----------
     if VENDOR_DIR.is_dir():

@@ -17,7 +17,9 @@ import httpx
 from loguru import logger
 
 from ..settings import ProviderChoice, Settings, resolve_provider
-from .sherpa_engine import SherpaEngine, _decode_wav, _f32_to_pcm16, pcm_to_wav
+from .audio import pcm_to_wav
+from .mili_engine import MiliEngine
+from .sherpa_engine import SherpaEngine, _decode_wav, _f32_to_pcm16
 
 INPUT_SAMPLE_RATE = 16000
 CLOUD_TTS_SAMPLE_RATE = 24000  # CosyVoice2 原生采样率(与旧版一致)
@@ -81,12 +83,12 @@ class TTSProvider(Protocol):
     def speak(self, text: str) -> AsyncIterator[bytes]: ...
 
 
-class SherpaTTS:
-    """本地合成:逐块 PCM;generate_stream 的取消机制负责打断。"""
+class MiliTTS:
+    """本地 mili-tts 合成:逐句 PCM 块流出;打断由 should_stop 传给引擎。"""
 
     def __init__(
         self,
-        engine: SherpaEngine,
+        engine: MiliEngine,
         *,
         settings: Settings,
         speed: float | None = None,
@@ -94,12 +96,13 @@ class SherpaTTS:
     ) -> None:
         self._engine = engine
         self._speed = speed or settings.tts.speed
+        self._voice = settings.mili_tts.voice
         self._should_stop = should_stop
-        self.sample_rate = engine.tts_sample_rate
+        self.sample_rate = engine.sample_rate
 
     async def speak(self, text: str):
         async for chunk in self._engine.generate_stream(
-            text, speed=self._speed, should_stop=self._should_stop
+            text, speed=self._speed, voice=self._voice, should_stop=self._should_stop
         ):
             yield chunk
 
@@ -268,10 +271,10 @@ def _stt_choice(settings: Settings, engine: SherpaEngine) -> ProviderChoice:
     )
 
 
-def _tts_choice(settings: Settings, engine: SherpaEngine) -> ProviderChoice:
+def _tts_choice(settings: Settings, tts_engine: MiliEngine) -> ProviderChoice:
     return resolve_provider(
         settings.tts.provider,
-        local_ready=engine.tts_ready,
+        local_ready=tts_engine.ready,
         cloud_available=settings.cloud_tts_available,
     )
 
@@ -287,11 +290,11 @@ def create_stt_service(settings: Settings, engine: SherpaEngine) -> STTProvider 
 
 
 def create_tts_service(
-    settings: Settings, engine: SherpaEngine, *, speed: float | None = None, should_stop=None
+    settings: Settings, tts_engine: MiliEngine, *, speed: float | None = None, should_stop=None
 ) -> TTSProvider | None:
-    match _tts_choice(settings, engine):
+    match _tts_choice(settings, tts_engine):
         case ProviderChoice.LOCAL:
-            return SherpaTTS(engine, settings=settings, speed=speed, should_stop=should_stop)
+            return MiliTTS(tts_engine, settings=settings, speed=speed, should_stop=should_stop)
         case ProviderChoice.CLOUD:
             return SiliconFlowTTS(settings=settings, speed=speed, should_stop=should_stop)
         case ProviderChoice.AUDIO8:
@@ -300,19 +303,23 @@ def create_tts_service(
     return None
 
 
-def _provider_name(choice: ProviderChoice, fallback: str) -> str:
-    if choice is ProviderChoice.LOCAL:
-        return "local-sherpa"
-    if choice is ProviderChoice.CLOUD:
-        return "siliconflow"
-    if choice is ProviderChoice.AUDIO8:
-        return "audio8"
-    return fallback
-
-
 def effective_stt_provider(settings: Settings, engine: SherpaEngine) -> str:
-    return _provider_name(_stt_choice(settings, engine), "browser")
+    """识别:本地仍是 sherpa-onnx SenseVoice。"""
+    match _stt_choice(settings, engine):
+        case ProviderChoice.LOCAL:
+            return "local-sherpa"
+        case ProviderChoice.CLOUD:
+            return "siliconflow"
+    return "browser"
 
 
-def effective_tts_provider(settings: Settings, engine: SherpaEngine) -> str:
-    return _provider_name(_tts_choice(settings, engine), "none")
+def effective_tts_provider(settings: Settings, tts_engine: MiliEngine) -> str:
+    """合成:本地是 mili-tts;云端 SiliconFlow;或 Audio8。"""
+    match _tts_choice(settings, tts_engine):
+        case ProviderChoice.LOCAL:
+            return "local-mili"
+        case ProviderChoice.CLOUD:
+            return "siliconflow"
+        case ProviderChoice.AUDIO8:
+            return "audio8"
+    return "none"

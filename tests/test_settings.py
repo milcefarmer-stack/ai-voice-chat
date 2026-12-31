@@ -78,20 +78,27 @@ def test_resolve_provider_forced_local_or_cloud():
     assert resolve_provider("cloud", local_ready=True, cloud_available=True) is ProviderChoice.CLOUD
 
 
-def test_sherpa_tts_defaults_match_legacy():
+def test_mili_tts_defaults():
     s = Settings.from_env(_base())
-    assert s.sherpa_tts.model_type == "matcha"
-    assert str(s.sherpa_tts.model_dir).endswith("matcha-icefall-zh-baker")
-    assert s.sherpa_tts.model_file == "model-steps-3.onnx"
-    assert s.sherpa_tts.num_threads == 4
-    assert s.sherpa_tts.max_sentences == 1
-    assert s.sherpa_tts.gain == 1.0
+    assert str(s.mili_tts.model_dir).endswith("models\\tts\\mili") or str(
+        s.mili_tts.model_dir
+    ).endswith("models/tts/mili")
+    assert s.mili_tts.voice == "suqing"
+    assert s.mili_tts.node == "node"
+    assert str(s.mili_tts.bridge_script).endswith("mili_bridge.mjs")
 
 
-def test_sherpa_tts_vits_type_switch():
-    s = Settings.from_env(_base(SHERPA_TTS_MODEL_TYPE="vits", SHERPA_TTS_MAX_SENTENCES="-1"))
-    assert s.sherpa_tts.model_type == "vits"
-    assert s.sherpa_tts.max_sentences == -1
+def test_mili_tts_env_overrides():
+    s = Settings.from_env(
+        _base(
+            MILI_TTS_VOICE="luchuan",
+            MILI_TTS_DIR="custom/mili",
+            MILI_TTS_NODE="C:/node/node.exe",
+        )
+    )
+    assert s.mili_tts.voice == "luchuan"
+    assert s.mili_tts.node == "C:/node/node.exe"
+    assert str(s.mili_tts.model_dir).replace("\\", "/").endswith("custom/mili")
 
 
 def test_interruption_thresholds_defaults():

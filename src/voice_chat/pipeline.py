@@ -339,6 +339,7 @@ def build_pipeline(
     *,
     settings: Settings,
     engine,
+    tts_engine,
     transport: BaseTransport,
     context: LLMContext,
     llm: FrameProcessor,
@@ -368,7 +369,9 @@ def build_pipeline(
         llm,
         BotTextRelay(),
     ]
-    tts = create_tts_service(settings, engine, speed=speed, should_stop=interrupt_event.is_set)
+    tts = create_tts_service(
+        settings, tts_engine, speed=speed, should_stop=interrupt_event.is_set
+    )
     if tts is not None:
         processors.append(SentenceTTSSpeaker(tts, cancel=interrupt_event))
     processors += [

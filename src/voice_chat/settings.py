@@ -114,21 +114,13 @@ class TTSSettings:
 
 
 @dataclass(frozen=True)
-class SherpaTTSConfig:
-    """本地合成引擎参数,字段含义与旧 sherpa.js 一一对应。"""
+class MiliTTSConfig:
+    """本地合成引擎参数:mili-tts(wasm 推理跑在 Node 桥进程里)。"""
 
-    model_type: str  # 'matcha' | 'vits'
     model_dir: Path
-    model_file: str
-    vocoder: Path
-    lexicon: str
-    tokens: str
-    dict_dir: str
-    rule_fsts: str
-    num_threads: int
-    max_sentences: int
-    sid: int
-    gain: float
+    voice: str  # suqing | linxi | luchuan
+    node: str  # node 可执行文件
+    bridge_script: Path
     warmup_text: str
 
 
@@ -156,7 +148,7 @@ class Settings:
     asr: ASRSettings
     tts: TTSSettings
     sherpa_asr: SherpaASRConfig
-    sherpa_tts: SherpaTTSConfig
+    mili_tts: MiliTTSConfig
     interrupt: InterruptSettings
     port: int
     ws_port: int
@@ -203,7 +195,7 @@ class Settings:
             asr=asr,
             tts=tts,
             sherpa_asr=_sherpa_asr_from_env(e),
-            sherpa_tts=_sherpa_tts_from_env(e),
+            mili_tts=_mili_tts_from_env(e),
             interrupt=InterruptSettings(
                 confirm_ms=e.i("INTERRUPT_CONFIRM_MS", 300),
                 sustain_ms=e.i("INTERRUPT_SUSTAIN_MS", 500),
@@ -242,26 +234,13 @@ def _sherpa_asr_from_env(e: _Env) -> SherpaASRConfig:
     )
 
 
-def _sherpa_tts_from_env(e: _Env) -> SherpaTTSConfig:
-    max_sentences = -1 if e.s("SHERPA_TTS_MAX_SENTENCES") == "-1" else e.i(
-        "SHERPA_TTS_MAX_SENTENCES", 1
-    )
-    return SherpaTTSConfig(
-        model_type=e.s("SHERPA_TTS_MODEL_TYPE", "matcha").lower(),
-        model_dir=_resolve_model_path(
-            e.s("SHERPA_TTS_MODEL_DIR", "models/tts/matcha-zh-baker/matcha-icefall-zh-baker")
+def _mili_tts_from_env(e: _Env) -> MiliTTSConfig:
+    return MiliTTSConfig(
+        model_dir=_resolve_model_path(e.s("MILI_TTS_DIR", "models/tts/mili")),
+        voice=e.s("MILI_TTS_VOICE", "suqing"),
+        node=e.s("MILI_TTS_NODE", "node"),
+        bridge_script=_resolve_model_path(
+            e.s("MILI_BRIDGE_SCRIPT", "scripts/mili_bridge.mjs")
         ),
-        model_file=e.s("SHERPA_TTS_MODEL_FILE", "model-steps-3.onnx"),
-        vocoder=_resolve_model_path(
-            e.s("SHERPA_TTS_VOCODER", "models/tts/matcha-zh-baker/vocos-22khz-univ.onnx")
-        ),
-        lexicon=e.s("SHERPA_TTS_LEXICON", "lexicon.txt"),
-        tokens=e.s("SHERPA_TTS_TOKENS", "tokens.txt"),
-        dict_dir=e.s("SHERPA_TTS_DICT_DIR", "dict"),
-        rule_fsts=e.s("SHERPA_TTS_RULE_FSTS", "number.fst,phone.fst,date.fst,new_heteronym.fst"),
-        num_threads=e.i("SHERPA_TTS_NUM_THREADS", 4),
-        max_sentences=max_sentences,
-        sid=e.i("SHERPA_TTS_SID", 0),
-        gain=e.n("SHERPA_TTS_GAIN", 1.0, positive=False),
-        warmup_text=e.s("SHERPA_TTS_WARMUP_TEXT", "你好，语音服务已经就绪了。"),
+        warmup_text=e.s("MILI_TTS_WARMUP_TEXT", "你好，语音服务已经就绪了。"),
     )

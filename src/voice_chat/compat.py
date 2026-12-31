@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -24,23 +25,30 @@ from .services import (
     effective_tts_provider,
 )
 from .services.sherpa_engine import _decode_wav, _f32_to_pcm16
-from .settings import Settings, clamp_speed
+from .settings import PROJECT_ROOT, Settings, clamp_speed
+
+# 前端(浏览器/桌面壳)上报的排查日志落盘位置;测试可用 monkeypatch 替换
+LOG_DIR = PROJECT_ROOT / "logs"
+CLIENT_LOG_MAX_BYTES = 2 * 1024 * 1024
 
 
 class CompatApi:
     """无状态处理器;FastAPI 路由只做参数搬运。"""
 
-    def __init__(self, settings: Settings, engine: SherpaEngine, store: HistoryStore) -> None:
+    def __init__(
+        self, settings: Settings, engine: SherpaEngine, tts_engine, store: HistoryStore
+    ) -> None:
         self._settings = settings
         self._engine = engine
+        self._tts_engine = tts_engine
         self._store = store
 
     # ---------- /api/config ----------
 
     def config_payload(self) -> dict:
-        s, engine = self._settings, self._engine
+        s, engine, tts_engine = self._settings, self._engine, self._tts_engine
         stt_provider = effective_stt_provider(s, engine)
-        tts_provider = effective_tts_provider(s, engine)
+        tts_provider = effective_tts_provider(s, tts_engine)
         if tts_provider == "audio8":
             if s.tts.audio8_mode == "onnx01b":
                 tts_local_ready, tts_local_error, tts_sr = self._audio8_onnx_health(
@@ -63,9 +71,9 @@ class CompatApi:
                         tts_sr = 0
         else:
             tts_local_ready, tts_local_error, tts_sr = (
-                engine.tts_ready,
-                engine.status.tts_error,
-                engine.tts_sample_rate,
+                tts_engine.ready,
+                tts_engine.error,
+                tts_engine.sample_rate,
             )
         return {
             "baseUrl": s.llm.base_url,
@@ -81,8 +89,8 @@ class CompatApi:
             "ttsLocalReady": tts_local_ready,
             "ttsLocalError": tts_local_error,
             "ttsSampleRate": tts_sr or None,
-            "ttsModel": s.tts.model,
-            "ttsVoice": s.tts.voice,
+            "ttsModel": "mili-tts" if tts_provider == "local-mili" else s.tts.model,
+            "ttsVoice": s.mili_tts.voice if tts_provider == "local-mili" else s.tts.voice,
         }
 
     def _audio8_onnx_health(self, url: str) -> tuple[bool, str | None, int]:
@@ -94,6 +102,39 @@ class CompatApi:
             return False, f"HTTP {resp.status_code}", 0
         except Exception as e:  # noqa: BLE001
             return False, str(e), 0
+
+    # ---------- /api/client-log ----------
+
+    def client_log(self, body: dict[str, Any]) -> dict:
+        """接收前端上报的排查日志,追加写入 logs/frontend.log(超过 2MB 轮转一份 .1)。"""
+        entries = body.get("entries")
+        if not isinstance(entries, list) or not entries:
+            return {"ok": False, "written": 0}
+        log_dir = Path(LOG_DIR)
+        log_dir.mkdir(parents=True, exist_ok=True)
+        path = log_dir / "frontend.log"
+        try:
+            if path.exists() and path.stat().st_size > CLIENT_LOG_MAX_BYTES:
+                path.replace(path.with_suffix(".log.1"))
+        except OSError as e:  # noqa: BLE001
+            logger.warning(f"[client-log] 轮转失败:{e}")
+        lines: list[str] = []
+        for e in entries[:200]:
+            if not isinstance(e, dict):
+                continue
+            ts = str(e.get("ts") or "")[:32]
+            level = str(e.get("level") or "info").upper()[:5]
+            msg = str(e.get("msg") or "")[:800]
+            lines.append(f"{ts} {level:<5} {msg}\n")
+        if not lines:
+            return {"ok": False, "written": 0}
+        try:
+            with path.open("a", encoding="utf-8") as f:
+                f.writelines(lines)
+        except OSError as e:  # noqa: BLE001
+            logger.warning(f"[client-log] 写入失败:{e}")
+            return {"ok": False, "written": 0}
+        return {"ok": True, "written": len(lines)}
 
     # ---------- /api/asr ----------
 
@@ -140,13 +181,13 @@ class CompatApi:
         fmt = body.get("format")
         fmt = fmt if fmt in ("mp3", "wav", "pcm") else ("pcm" if want_stream else "mp3")
         speed = clamp_speed(body.get("speed", self._settings.tts.speed))
-        choice = effective_tts_provider(self._settings, self._engine)
+        choice = effective_tts_provider(self._settings, self._tts_engine)
 
-        if choice == "local-sherpa":
+        if choice == "local-mili":
             if want_stream or fmt == "pcm":
                 async def pcm_stream():
                     """chunked 流式:每合成一块 16bit PCM 就发一块。"""
-                    async for chunk in self._engine.generate_stream(text, speed=speed):
+                    async for chunk in self._tts_engine.generate_stream(text, speed=speed):
                         if chunk:
                             yield chunk
 
@@ -154,13 +195,13 @@ class CompatApi:
                     pcm_stream(),
                     media_type="application/octet-stream",
                     headers={
-                        "X-PCM-Sample-Rate": str(self._engine.tts_sample_rate),
+                        "X-PCM-Sample-Rate": str(self._tts_engine.sample_rate),
                         "Cache-Control": "no-store",
                         "X-Accel-Buffering": "no",
                     },
                 )
             # 非流式:本地引擎无 mp3 编码器,mp3 请求也回 WAV(旧版行为)
-            wav = await asyncio.to_thread(self._engine.synthesize_wav, text, speed=speed)
+            wav = await asyncio.to_thread(self._tts_engine.synthesize_wav, text, speed=speed)
             return Response(
                 content=wav, media_type="audio/wav", headers={"Cache-Control": "no-store"}
             )

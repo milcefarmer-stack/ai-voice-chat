@@ -29,9 +29,10 @@ HELLO_TIMEOUT_SECS = 10.0
 
 
 class VoiceChatSession:
-    def __init__(self, settings: Settings, engine: SherpaEngine) -> None:
+    def __init__(self, settings: Settings, engine: SherpaEngine, tts_engine) -> None:
         self._settings = settings
         self._engine = engine
+        self._tts_engine = tts_engine
 
     async def run(self, ws: WebSocket) -> None:
         history, speed = await self._handshake(ws)
@@ -52,6 +53,7 @@ class VoiceChatSession:
         pipeline, _aggregator = build_pipeline(
             settings=settings,
             engine=self._engine,
+            tts_engine=self._tts_engine,
             transport=transport,
             context=context,
             llm=llm,
