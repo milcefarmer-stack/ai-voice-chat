@@ -367,11 +367,10 @@ _STOP_TOPIC_RE = re.compile(
 _WORD_RE = re.compile(r"[\u4e00-\u9fffA-Za-z0-9]")
 _PUNCT_RE = re.compile(r"[\s。，、！？；：,.!?;:…~—\-「」“”\"'()（）]+")
 
-# 纯语气词/附和词(识别出来是这些就不发起话轮,也不进历史,免得稀释上下文轮次)
-_FILLER_RE = re.compile(
-    r"^(?:嗯哼|嗯嗯|哦哦|好好|对对|是的|对啊|好的|那个|这个|就是|然后|所以|"
-    r"嗯|啊|哦|噢|喔|呃|额|唉|哎|诶|唔|哈|呵|嘿|嘛|呀|吧|呢|好|行|对|是)+$"
-)
+# 极短纯语气词(嗯/啊/哦…):识别出来是这些就当噪音,不发起话轮。
+# 注意「对呀/是啊/好的/是的是的」这类是真正的回答,不能被当成语气词丢掉,
+# 否则用户答了话却等不到回应("怎么不继续了")。
+_INTERJECTIONS = set("嗯啊哦噢喔呃额唉哎诶唔哈呵嘿嘛呀吧呢哼")
 
 
 def _meaningful_message(text: str) -> bool:
@@ -379,11 +378,11 @@ def _meaningful_message(text: str) -> bool:
 
 
 def is_filler(text: str) -> bool:
-    """整句只是「嗯/啊/哦/对/好的」这类附和词吗(≤8 字且全是语气词)。"""
+    """整句只是 1–2 个纯语气字(如「嗯」「嗯嗯」「啊」)才算噪音。"""
     bare = _PUNCT_RE.sub("", text or "")
-    if not bare or len(bare) > 8:
+    if not bare or len(bare) > 2:
         return False
-    return bool(_FILLER_RE.match(bare))
+    return all(ch in _INTERJECTIONS for ch in bare)
 
 
 def _bare(text: str) -> str:

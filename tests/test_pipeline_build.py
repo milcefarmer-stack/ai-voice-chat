@@ -101,14 +101,18 @@ def _idx(names: list[str], prefix: str) -> int:
     return next(i for i, n in enumerate(names) if n.startswith(prefix))
 
 
-def test_is_filler_only_matches_pure_backchannels():
+def test_is_filler_only_matches_pure_interjections():
     from voice_chat.pipeline import is_filler
 
     assert is_filler("嗯。")
     assert is_filler("嗯嗯")
-    assert is_filler("对啊")
-    assert is_filler("好的")
-    assert is_filler("哦，好")
+    assert is_filler("啊")
+    # 这些是真正的回答,不能当噪音丢掉(用户答了话却等不到回应)
+    assert not is_filler("对啊")
+    assert not is_filler("是的是的")
+    assert not is_filler("对呀对呀")
+    assert not is_filler("是啊是啊")
+    assert not is_filler("好的")
     assert not is_filler("上班好累")
     assert not is_filler("嗯，今天去哪玩")
     assert not is_filler("")
