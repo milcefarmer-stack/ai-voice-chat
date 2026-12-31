@@ -89,7 +89,9 @@ class LLMSettings:
     timeout_ms: int
     system_prompt: str
     # 重复抑制(OpenAI 兼容参数):频次惩罚压「同一个词/短语反复出现」,
-    # 存在惩罚压「整段套话翻来覆去」;默认给一点余量,可被 env 覆盖。
+    # 存在惩罚压「整段套话翻来覆去」。
+    # 注意:DeepSeek 官方 API(2026 起)已将这两个参数标为 deprecated 且不生效,
+    # 只在 OpenAI 或其他仍支持它们的兼容后端上有用;DeepSeek 上靠上下文提醒兜底。
     frequency_penalty: float = 0.4
     presence_penalty: float = 0.2
 
