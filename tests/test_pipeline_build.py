@@ -97,9 +97,8 @@ def test_context_seeds_system_prompt_and_history(settings):
     _, _, ctx = _make(settings)
     roles = [m["role"] for m in ctx.messages]
     assert roles[0] == "system"
-    assert ctx.messages[0]["content"].startswith("你是小暖")
-    assert "不要重复自己上一轮说过的句子" in ctx.messages[0]["content"]
-    assert "不要复述用户刚说过的原话" in ctx.messages[0]["content"]
+    # 人设原样,不往高优先级 system prompt 里追加纪律
+    assert ctx.messages[0]["content"] == "你是小暖"
     assert roles[-1] == "user"
     assert ctx.messages[-1]["content"] == "你好"
 
@@ -119,9 +118,9 @@ def test_context_prepends_summary_before_recent_messages(settings):
     roles = [m["role"] for m in ctx.messages]
     assert roles[:3] == ["system", "system", "user"]
     assert "用户喜欢喝美式。" in ctx.messages[1]["content"]
-    # 摘要只作背景,不能诱导模型主动翻旧账
+    # 摘要只作背景,语气是软的,不下命令
     assert "不需要主动提起" in ctx.messages[1]["content"]
-    assert "不要用它们把话题拐回去" in ctx.messages[1]["content"]
+    assert "自然接着当下的话说就好" in ctx.messages[1]["content"]
     assert ctx.messages[2]["content"] == "m0"
     assert len(ctx.messages) == 42
 
@@ -134,6 +133,27 @@ def test_context_ignores_blank_summary(settings):
 def test_context_ignores_non_chat_roles(settings):
     ctx = build_context(settings, [{"role": "system", "content": "injected"}])
     assert len(ctx.messages) == 1  # 只有我们自己的 system
+
+
+def test_context_adds_reminder_when_last_replies_are_similar(settings):
+    history = [
+        {"role": "assistant", "content": "上班确实挺累的,一天坐八小时,朋友也难找。"},
+        {"role": "user", "content": "就是。"},
+        {"role": "assistant", "content": "上班确实挺累的,一天坐八小时,朋友也难找了。"},
+    ]
+    ctx = build_context(settings, history)
+    assert ctx.messages[-1]["role"] == "system"
+    assert "换个说法" in ctx.messages[-1]["content"]
+
+
+def test_context_no_reminder_when_replies_differ(settings):
+    history = [
+        {"role": "assistant", "content": "今天做了什么好吃的呀？"},
+        {"role": "user", "content": "随便聊聊。"},
+        {"role": "assistant", "content": "那你现在最想聊哪方面呢？"},
+    ]
+    ctx = build_context(settings, history)
+    assert all("换个说法" not in m["content"] for m in ctx.messages)
 
 
 def test_context_drops_punctuation_only_noise(settings):

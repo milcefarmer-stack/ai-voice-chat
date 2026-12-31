@@ -325,39 +325,58 @@ class SentenceTTSSpeaker(FrameProcessor):
 
 
 CONTEXT_MESSAGES = 40  # 原样带入上下文的最近消息条数(约 20 轮对话)
-SUMMARY_PREFIX = (
-    "以下是更早聊天的背景资料,只用来理解语境,不需要主动提起:\n"
-)
-SUMMARY_SUFFIX = (
-    "\n(除非用户主动问起相关的事,否则不要提到这些旧内容,"
-    "不要用它们把话题拐回去,也不要说「你之前说过」「我记得」)"
-)
-# 附加在用户自定义人设之后的行为约束:专治「翻旧账/复读/不跟话题」的机械回答
-BEHAVIOR_RULES = (
-    "\n对话纪律:每一轮只顺着用户刚说的内容接话,跟着他换话题;"
-    "不要主动重提之前聊过的事,不要把话题拉回旧话题;"
-    "不要复述用户刚说过的原话(比如「坐一整天确实累」这种把对方的话换个说法说回来);"
-    "不要重复自己上一轮说过的句子、开头或固定句式;"
-    "每轮回答都要带出新内容或新问题,共情一句带过就行,别把同一件事反复念叨;"
-    "用户否认或纠正时立刻接受,按他现在的说法继续。"
+SUMMARY_PREFIX = "以下是更早聊天的背景资料,只用来理解语境,不需要主动提起:\n"
+SUMMARY_SUFFIX = "\n(除非用户主动问起相关的旧事,否则自然接着当下的话说就好)"
+# 只在「检测到复读」时临时补的一句提醒,不写进 system prompt、也不是每轮都发
+REPEAT_REMINDER = (
+    "你上一轮的回复和之前那句很像。这一轮换个说法,直接接对方现在说的话,别再重复上一句。"
 )
 
 # 识别里的纯标点/语气噪音(如 ".", "嗯。", "…")不算对话内容,不进上下文,
 # 否则模型会以为对方一直在嗯嗯啊啊,跟着复读。
 _WORD_RE = re.compile(r"[\u4e00-\u9fffA-Za-z0-9]")
+_PUNCT_RE = re.compile(r"[\s。，、！？；：,.!?;:…~—\-「」“”\"'()（）]+")
 
 
 def _meaningful_message(text: str) -> bool:
     return bool(_WORD_RE.search(text or ""))
 
 
+def _bare(text: str) -> str:
+    return _PUNCT_RE.sub("", text or "")
+
+
+def _looks_like_repeat(prev: str, last: str) -> bool:
+    """判断两句助手回复是不是在复读(相同开头 / 共同字词过多)。"""
+    a, b = _bare(prev), _bare(last)
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    common = 0
+    for x, y in zip(a, b):
+        if x != y:
+            break
+        common += 1
+    if common >= 6 and common >= min(len(a), len(b)) * 0.5:
+        return True
+    ga = {a[i : i + 2] for i in range(len(a) - 1)}
+    gb = {b[i : i + 2] for i in range(len(b) - 1)}
+    if ga and gb and len(ga & gb) / min(len(ga), len(gb)) >= 0.6:
+        return True
+    return False
+
+
 def build_context(
     settings: Settings, history: list[dict], summary: str | None = None
 ) -> LLMContext:
-    """会话上下文:系统提示 + 旧对话摘要 + 最近 CONTEXT_MESSAGES 条原话。"""
-    messages: list[dict] = [
-        {"role": "system", "content": settings.llm.system_prompt + BEHAVIOR_RULES}
-    ]
+    """会话上下文:用户人设原样 + 旧对话摘要 + 最近 CONTEXT_MESSAGES 条原话。
+
+    不在 system prompt 里堆纪律:人设保持原样(高优先级只放「你是谁」),
+    复读抑制主要靠采样 penalty;只有最近两句助手回复明显重复时,
+    才在末尾临时补一句提醒。
+    """
+    messages: list[dict] = [{"role": "system", "content": settings.llm.system_prompt}]
     if summary and summary.strip():
         messages.append(
             {"role": "system", "content": SUMMARY_PREFIX + summary.strip() + SUMMARY_SUFFIX}
@@ -370,7 +389,13 @@ def build_context(
         and isinstance(m.get("content"), str)
         and _meaningful_message(m["content"])
     ]
-    messages += valid[-CONTEXT_MESSAGES:]
+    recent = valid[-CONTEXT_MESSAGES:]
+    messages += recent
+    assistant_texts = [m["content"] for m in recent if m["role"] == "assistant"]
+    if len(assistant_texts) >= 2 and _looks_like_repeat(
+        assistant_texts[-2], assistant_texts[-1]
+    ):
+        messages.append({"role": "system", "content": REPEAT_REMINDER})
     return LLMContext(messages=messages)
 
 
