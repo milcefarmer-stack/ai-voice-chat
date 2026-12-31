@@ -154,3 +154,51 @@ def test_client_log_appends_lines(client, tmp_path, monkeypatch):
 
     # 空批次不报错也不落盘
     assert client.post("/api/client-log", json={"entries": []}).json()["ok"] is False
+
+
+def test_summary_endpoint_calls_llm(monkeypatch, client):
+    import voice_chat.compat as compat_module
+
+    captured = {}
+
+    def fake_summarize(settings, previous, messages):
+        captured["previous"] = previous
+        captured["count"] = len(messages)
+        return "合并后的摘要"
+
+    monkeypatch.setattr(compat_module, "summarize_conversation", fake_summarize)
+    r = client.post(
+        "/api/summary",
+        json={
+            "summary": "旧摘要",
+            "messages": [
+                {"role": "user", "content": "我叫小明"},
+                {"role": "assistant", "content": "你好小明"},
+            ],
+        },
+    )
+    assert r.status_code == 200
+    assert r.json() == {"summary": "合并后的摘要"}
+    assert captured == {"previous": "旧摘要", "count": 2}
+
+
+def test_summary_endpoint_requires_messages(client):
+    assert client.post("/api/summary", json={"summary": "", "messages": []}).status_code == 400
+
+
+def test_history_save_and_get_keep_summary(client, tmp_path):
+    msgs = [{"role": "user", "content": "你好"}, {"role": "assistant", "content": "你好呀"}]
+    r = client.post(
+        "/api/history",
+        json={"id": "s-sum", "messages": msgs, "summary": "用户打招呼", "summarizedCount": 1},
+    )
+    assert r.status_code == 200
+    got = client.get("/api/history/s-sum").json()["session"]
+    assert got["summary"] == "用户打招呼"
+    assert got["summarizedUpTo"] == 1
+    # 旧会话没有摘要字段时也能正常返回默认值
+    r2 = client.post("/api/history", json={"id": "s-old", "messages": msgs})
+    assert r2.status_code == 200
+    got2 = client.get("/api/history/s-old").json()["session"]
+    assert got2["summary"] == ""
+    assert got2["summarizedUpTo"] == 0

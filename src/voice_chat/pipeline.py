@@ -324,14 +324,23 @@ class SentenceTTSSpeaker(FrameProcessor):
         await self._queue.join()
 
 
-def build_context(settings: Settings, history: list[dict]) -> LLMContext:
-    """会话上下文:系统提示 + 历史消息(只留最近 20 条,防上下文过长)。"""
+CONTEXT_MESSAGES = 40  # 原样带入上下文的最近消息条数(约 20 轮对话)
+SUMMARY_PREFIX = "以下是更早之前对话的摘要(供你回忆,不要主动复述):\n"
+
+
+def build_context(
+    settings: Settings, history: list[dict], summary: str | None = None
+) -> LLMContext:
+    """会话上下文:系统提示 + 旧对话摘要 + 最近 CONTEXT_MESSAGES 条原话。"""
     messages: list[dict] = [{"role": "system", "content": settings.llm.system_prompt}]
-    messages += [
+    if summary and summary.strip():
+        messages.append({"role": "system", "content": SUMMARY_PREFIX + summary.strip()})
+    valid = [
         {"role": m["role"], "content": m["content"]}
-        for m in history[-20:]
+        for m in history
         if isinstance(m, dict) and m.get("role") in ("user", "assistant") and m.get("content")
     ]
+    messages += valid[-CONTEXT_MESSAGES:]
     return LLMContext(messages=messages)
 
 

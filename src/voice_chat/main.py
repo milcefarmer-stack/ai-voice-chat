@@ -100,6 +100,10 @@ def create_app(
     def api_client_log(body: Annotated[dict, Body()] = None) -> dict:
         return compat.client_log(body or {})
 
+    @app.post("/api/summary")
+    def api_summary(body: Annotated[dict, Body()] = None) -> object:
+        return compat.summarize(body or {})
+
     # ---------- 静态托管(前端构建产物 + VAD/ONNX vendor 资源) ----------
     if VENDOR_DIR.is_dir():
         app.mount("/vendor", StaticFiles(directory=VENDOR_DIR), name="vendor")

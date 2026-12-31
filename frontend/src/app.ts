@@ -113,6 +113,13 @@ import { AudioPlayer } from './player';
   let sessionId = localStorage.getItem('sessionId') || newSessionId();
   localStorage.setItem('sessionId', sessionId);
   const history: ChatMessage[] = [];
+  // 旧对话摘要:history[0..summarizedUpTo) 已被压进 summary,原样带入上下文的是最近 CONTEXT_LIMIT 条
+  let summary = '';
+  let summarizedUpTo = 0;
+  const CONTEXT_LIMIT = 40;
+  const SUMMARY_TRIGGER = CONTEXT_LIMIT + 10; // 未摘要消息超过 50 条就压一次
+  let summarizing = false;
+  let summarizeFailedAt = 0;
 
   let micVad: MicVADInstance | null = null;
   let listening = true;
@@ -186,12 +193,46 @@ import { AudioPlayer } from './player';
         await fetch('/api/history', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: sessionId, messages: history }),
+          body: JSON.stringify({ id: sessionId, messages: history, summary, summarizedCount: summarizedUpTo }),
         });
       } catch (e) {
         console.warn('保存历史失败:', e);
       }
     }, 400);
+  }
+
+  /**
+   * 旧对话滚动摘要:历史超过 50 条时,把「除最近 40 条以外」的未摘要部分交给后端压成摘要。
+   * 摘要与折叠位置随会话持久化,重连/刷新后仍能带上。
+   */
+  async function maybeSummarize(): Promise<void> {
+    if (summarizing) return;
+    if (history.length - summarizedUpTo <= SUMMARY_TRIGGER) return;
+    if (Date.now() - summarizeFailedAt < 30000) return;
+    const foldEnd = history.length - CONTEXT_LIMIT;
+    const chunk = history.slice(summarizedUpTo, foldEnd);
+    if (!chunk.length) return;
+    summarizing = true;
+    try {
+      const r = await fetch('/api/summary', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ summary, messages: chunk }),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const d = (await r.json()) as { summary?: string };
+      const next = (d.summary || '').trim();
+      if (!next) throw new Error('返回了空摘要');
+      summary = next;
+      summarizedUpTo = foldEnd;
+      persistSession();
+      log('info', `旧对话已压成摘要:折叠 ${chunk.length} 条,摘要 ${summary.length} 字,保留最近 ${CONTEXT_LIMIT} 条`);
+    } catch (err) {
+      summarizeFailedAt = Date.now();
+      log('warn', `旧对话摘要生成失败(30 秒后重试): ${String(err)}`);
+    } finally {
+      summarizing = false;
+    }
   }
 
   function fmtTime(ts: number): string {
@@ -234,8 +275,10 @@ import { AudioPlayer } from './player';
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     ws = new WebSocket(`${proto}://${location.host}/ws`);
     ws.onopen = () => {
-      log('info', 'ws 已连接 → 发送 hello');
-      send({ type: 'hello', messages: history.slice(-20), speed: currentSpeed() });
+      const u = history.filter((m) => m.role === 'user').length;
+      const a = history.filter((m) => m.role === 'assistant').length;
+      log('info', `ws 已连接 → 发送 hello(历史 ${history.length} 条,用户 ${u} / 助手 ${a};带最近 ${Math.min(history.length, CONTEXT_LIMIT)} 条 + 摘要 ${summary.length} 字)`);
+      send({ type: 'hello', messages: history.slice(-CONTEXT_LIMIT), summary, speed: currentSpeed() });
       flushOutbox();
       if (listening) setStatus('🟢 聆听中…');
     };
@@ -317,13 +360,20 @@ import { AudioPlayer } from './player';
         assistantText = '';
         log('info', 'bot_end(回答结束)');
         settleStatusAfterPlayback();
+        void maybeSummarize();
         break;
       }
       case 'user_text': {
         log('info', `识别/用户文本: ${msg.content || ''}`);
         turnAudioBytes = 0;
         turnAudioWarned = false;
-        addMessage('user', msg.content || '');
+        const said = (msg.content || '').trim();
+        addMessage('user', said);
+        if (said) {
+          // 用户话轮也要进历史/上下文,否则重连和重载后 LLM 只看到助手自己说过的话
+          history.push({ role: 'user', content: said });
+          persistSession();
+        }
         setStatus('💭 思考中…');
         break;
       }
@@ -517,6 +567,8 @@ import { AudioPlayer } from './player';
         localStorage.setItem('sessionId', sessionId);
         history.length = 0;
         history.push(...(d.session.messages || []));
+        summary = d.session.summary || '';
+        summarizedUpTo = Math.min(Number(d.session.summarizedUpTo) || 0, history.length);
         renderMessages(history);
         setStatus(`已加载历史对话(${history.length} 条)。`);
         historyPanel.hidden = true;
@@ -542,6 +594,8 @@ import { AudioPlayer } from './player';
     sessionId = newSessionId();
     localStorage.setItem('sessionId', sessionId);
     history.length = 0;
+    summary = '';
+    summarizedUpTo = 0;
     renderMessages([]);
     assistantBubble = null;
     assistantText = '';
@@ -556,6 +610,8 @@ import { AudioPlayer } from './player';
       if (!r.ok) return;
       const d = await r.json();
       history.push(...(d.session.messages || []));
+      summary = d.session.summary || '';
+      summarizedUpTo = Math.min(Number(d.session.summarizedUpTo) || 0, history.length);
       if (history.length) {
         renderMessages(history);
         setStatus(`已恢复上次对话(${history.length} 条)。`);

@@ -14,6 +14,7 @@ from pathlib import Path
 MAX_MESSAGES = 200
 MAX_TEXT = 8000
 MAX_TITLE = 24
+MAX_SUMMARY = 2000
 
 _MESSAGE_ROLES = ("user", "assistant")
 
@@ -68,21 +69,40 @@ class HistoryStore:
             "createdAt": s.get("createdAt"),
             "updatedAt": s.get("updatedAt"),
             "messages": s.get("messages") or [],
+            "summary": s.get("summary") or "",
+            "summarizedUpTo": int(s.get("summarizedUpTo") or 0),
         }
 
-    def save(self, session_id: str, messages, title: str | None = None) -> dict:
+    def save(
+        self,
+        session_id: str,
+        messages,
+        title: str | None = None,
+        summary: str | None = None,
+        summarized_count: int | None = None,
+    ) -> dict:
         if not session_id or not isinstance(session_id, str):
             raise ValueError("缺少会话 id")
         store = self._load()
         existing = store.get(session_id) if isinstance(store.get(session_id), dict) else {}
         now = int(time.time() * 1000)
         msgs = _sanitize_messages(messages)
+        text = summary if isinstance(summary, str) else existing.get("summary") or ""
+        try:
+            folded = int(summarized_count) if summarized_count is not None else None
+        except (TypeError, ValueError):
+            folded = None
+        if folded is None:
+            folded = int(existing.get("summarizedUpTo") or 0)
+        folded = max(0, min(folded, len(msgs)))
         session = {
             "id": session_id,
             "title": _pick_title(title, existing.get("title"), _title_from_messages(msgs)),
             "createdAt": existing.get("createdAt") or now,
             "updatedAt": now,
             "messages": msgs,
+            "summary": text.strip()[:MAX_SUMMARY],
+            "summarizedUpTo": folded,
         }
         store[session_id] = session
         self._prune(store)

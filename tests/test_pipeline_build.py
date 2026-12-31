@@ -102,13 +102,28 @@ def test_context_seeds_system_prompt_and_history(settings):
     assert ctx.messages[-1]["content"] == "你好"
 
 
-def test_context_truncates_to_last_20(settings):
-    many = [{"role": "user", "content": f"m{i}"} for i in range(50)]
+def test_context_truncates_to_last_40(settings):
+    many = [{"role": "user", "content": f"m{i}"} for i in range(80)]
     ctx = build_context(settings, many)
-    # system + 最近 20 条
-    assert len(ctx.messages) == 21
-    assert ctx.messages[1]["content"] == "m30"
-    assert ctx.messages[-1]["content"] == "m49"
+    # system + 最近 40 条
+    assert len(ctx.messages) == 41
+    assert ctx.messages[1]["content"] == "m40"
+    assert ctx.messages[-1]["content"] == "m79"
+
+
+def test_context_prepends_summary_before_recent_messages(settings):
+    many = [{"role": "user", "content": f"m{i}"} for i in range(40)]
+    ctx = build_context(settings, many, "用户喜欢喝美式。")
+    roles = [m["role"] for m in ctx.messages]
+    assert roles[:3] == ["system", "system", "user"]
+    assert "用户喜欢喝美式。" in ctx.messages[1]["content"]
+    assert ctx.messages[2]["content"] == "m0"
+    assert len(ctx.messages) == 42
+
+
+def test_context_ignores_blank_summary(settings):
+    ctx = build_context(settings, [{"role": "user", "content": "你好"}], "   ")
+    assert [m["role"] for m in ctx.messages] == ["system", "user"]
 
 
 def test_context_ignores_non_chat_roles(settings):

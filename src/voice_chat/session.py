@@ -35,7 +35,7 @@ class VoiceChatSession:
         self._tts_engine = tts_engine
 
     async def run(self, ws: WebSocket) -> None:
-        history, speed = await self._handshake(ws)
+        history, speed, summary = await self._handshake(ws)
         settings = self._settings
 
         serializer = VoiceChatSerializer()
@@ -48,7 +48,7 @@ class VoiceChatSession:
             ),
         )
 
-        context: LLMContext = build_context(settings, history)
+        context: LLMContext = build_context(settings, history, summary)
         llm = self._build_llm()
         pipeline, _aggregator = build_pipeline(
             settings=settings,
@@ -103,17 +103,18 @@ class VoiceChatSession:
             ),
         )
 
-    async def _handshake(self, ws: WebSocket) -> tuple[list[dict], float | None]:
-        """等待 hello 消息(客户端发 {"type":"hello","messages":[...],"speed":1.0})。"""
+    async def _handshake(self, ws: WebSocket) -> tuple[list[dict], float | None, str]:
+        """等待 hello 消息(客户端发 {"type":"hello","messages":[...],"summary":"...","speed":1.0})。"""
         try:
             hello = await asyncio.wait_for(ws.receive_json(), timeout=HELLO_TIMEOUT_SECS)
         except TimeoutError:
             logger.warning("[session] 客户端 10s 内未发 hello,按空历史继续")
-            return [], None
+            return [], None, ""
         if not isinstance(hello, dict) or hello.get("type") != "hello":
             logger.warning("[session] 首条消息不是 hello,按空历史继续")
-            return [], None
+            return [], None, ""
         messages = hello.get("messages")
         history = [m for m in messages if isinstance(m, dict)] if isinstance(messages, list) else []
         speed = hello.get("speed")
-        return history, (float(speed) if isinstance(speed, (int, float)) and speed > 0 else None)
+        summary = hello.get("summary") if isinstance(hello.get("summary"), str) else ""
+        return history, (float(speed) if isinstance(speed, (int, float)) and speed > 0 else None), summary

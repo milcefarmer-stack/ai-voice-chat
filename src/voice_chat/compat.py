@@ -26,6 +26,7 @@ from .services import (
 )
 from .services.sherpa_engine import _decode_wav, _f32_to_pcm16
 from .settings import PROJECT_ROOT, Settings, clamp_speed
+from .summary import SummaryError, summarize_conversation
 
 # 前端(浏览器/桌面壳)上报的排查日志落盘位置;测试可用 monkeypatch 替换
 LOG_DIR = PROJECT_ROOT / "logs"
@@ -352,11 +353,40 @@ class CompatApi:
             raise HTTPException(status_code=400, detail="缺少会话 id")
         try:
             session = self._store.save(
-                session_id, body.get("messages"), _clean_title(body.get("title"))
+                session_id,
+                body.get("messages"),
+                _clean_title(body.get("title")),
+                summary=body.get("summary") if isinstance(body.get("summary"), str) else None,
+                summarized_count=body.get("summarizedCount"),
             )
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
         return JSONResponse({"session": session})
+
+    # ---------- /api/summary(旧对话滚动摘要) ----------
+
+    def summarize(self, body: dict[str, Any]) -> JSONResponse:
+        previous = body.get("summary") if isinstance(body.get("summary"), str) else ""
+        raw = body.get("messages")
+        messages = (
+            [
+                m
+                for m in raw
+                if isinstance(m, dict)
+                and m.get("role") in ("user", "assistant")
+                and isinstance(m.get("content"), str)
+                and m.get("content").strip()
+            ]
+            if isinstance(raw, list)
+            else []
+        )
+        if not messages:
+            raise HTTPException(status_code=400, detail="没有可摘要的消息")
+        try:
+            text = summarize_conversation(self._settings, previous, messages)
+        except SummaryError as e:
+            raise HTTPException(status_code=502, detail=f"摘要生成失败:{e}") from e
+        return JSONResponse({"summary": text})
 
     def history_delete(self, session_id: str) -> JSONResponse:
         self._store.delete(session_id)
