@@ -101,6 +101,19 @@ def _idx(names: list[str], prefix: str) -> int:
     return next(i for i, n in enumerate(names) if n.startswith(prefix))
 
 
+def test_is_filler_only_matches_pure_backchannels():
+    from voice_chat.pipeline import is_filler
+
+    assert is_filler("嗯。")
+    assert is_filler("嗯嗯")
+    assert is_filler("对啊")
+    assert is_filler("好的")
+    assert is_filler("哦，好")
+    assert not is_filler("上班好累")
+    assert not is_filler("嗯，今天去哪玩")
+    assert not is_filler("")
+
+
 def test_latest_reminder_format():
     from datetime import datetime
 

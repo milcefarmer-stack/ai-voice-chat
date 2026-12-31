@@ -95,6 +95,10 @@ def messages(collector) -> list[dict]:
     return [f.message for f in collector.frames if isinstance(f, OutputTransportMessageUrgentFrame)]
 
 
+def bot_ends(collector) -> list[dict]:
+    return [m for m in messages(collector) if m.get("type") == "bot_end"]
+
+
 @pytest.mark.asyncio
 async def test_full_answer_after_interruption_plays_completely():
     """日志还原时序:话轮开始打断 → 新回答流式 → 结束。全部句子必须出声。"""
@@ -118,8 +122,10 @@ async def test_full_answer_after_interruption_plays_completely():
     ]
     audios = audio_texts(collector)
     assert len(audios) == 9  # 3 句 × 3 块
-    msgs = messages(collector)
-    assert {"type": "bot_end"} in msgs
+    ends = bot_ends(collector)
+    assert len(ends) == 1
+    # 完整播放:bot_end 带出的 spoken 就是全部句子
+    assert ends[0]["spoken"] == "好呀，很高兴你想跟我聊天啦。今天过得怎么样，有没有发生什么有趣的事呀？"
 
 
 @pytest.mark.asyncio
@@ -146,8 +152,12 @@ async def test_interrupt_midstream_keeps_spoken_part_and_mutes_remainder():
     assert len(audios) == 4
     assert audios[0] == "audio[第一句话。#0]"
     # bot_end 出现两次(旧/新回答各一次)
-    msgs = messages(collector)
-    assert msgs.count({"type": "bot_end"}) == 2
+    ends = bot_ends(collector)
+    assert len(ends) == 2
+    # 旧回答被打断:第一句只推出 1 块就被截停 -> 不算说过,spoken 为空
+    assert ends[0]["spoken"] == ""
+    # 新回答完整播报
+    assert ends[1]["spoken"] == "新的回答。"
 
 
 @pytest.mark.asyncio

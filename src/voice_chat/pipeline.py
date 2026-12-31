@@ -108,6 +108,11 @@ class UtteranceSTTService(FrameProcessor):
             await self.push_frame(client_message("notice", message="没听清,请再说一次。"))
             return
 
+        if is_filler(text):
+            logger.info(f"[stt] 纯语气词/碎片,不发起话轮: {text!r}")
+            await self.push_frame(client_message("notice", message="嗯,我在听。"))
+            return
+
         await self.push_frame(client_message("user_text", content=text))
         await self.push_frame(ProposedUserStartedSpeakingFrame())
         await self.push_frame(TranscriptionFrame(text, "user", ""))
@@ -198,6 +203,8 @@ class SentenceTTSSpeaker(FrameProcessor):
         self._muted = False
         self._queue: asyncio.Queue = asyncio.Queue()
         self._worker: asyncio.Task | None = None
+        # 本轮已完整合成并推给播放端的文本(供打断时截断历史:只记用户真听到的)
+        self._spoken_text = ""
 
     # ---------- 帧处理(快速路径,只入队) ----------
 
@@ -219,6 +226,7 @@ class SentenceTTSSpeaker(FrameProcessor):
             self._muted = False
             self._cancel.clear()
             self._first_done = False
+            self._spoken_text = ""
             await self.push_frame(frame, direction)
             return
 
@@ -289,8 +297,15 @@ class SentenceTTSSpeaker(FrameProcessor):
         interrupted = self._muted or self._cancel.is_set()
         if tail.strip() and not interrupted:
             await self._speak(tail)
-        # 客户端收尾显示(被打断的回答也发,客户端据此结束气泡)
-        await self.push_frame(client_message("bot_end"))
+        # 客户端收尾显示(被打断的回答也发,客户端据此结束气泡)。
+        # spoken = 实际推给播放端的文本;被打断时客户端据此截断历史,
+        # 避免把用户没听到的后半段塞回上下文。
+        await self.push_frame(
+            client_message(
+                "bot_end", spoken=self._spoken_text.strip(), interrupted=interrupted
+            )
+        )
+        self._spoken_text = ""
         if not interrupted:
             # 静音填充:把传输层不满一块的音频尾部顶出来播放
             pad = int(self.TAIL_SILENCE_SECS * self._tts.sample_rate) * 2
@@ -320,6 +335,9 @@ class SentenceTTSSpeaker(FrameProcessor):
             if not self._cancel.is_set():
                 await self.push_frame(client_message("error", message=f"语音合成失败:{e}"))
                 await self.push_frame(ErrorFrame(error=f"语音合成失败:{e}"))
+            return
+        # 只有整句音频都推出去了才算"说过"
+        self._spoken_text += text
 
     async def wait_idle(self) -> None:
         """测试辅助:等待内部队列全部处理完。"""
@@ -349,9 +367,23 @@ _STOP_TOPIC_RE = re.compile(
 _WORD_RE = re.compile(r"[\u4e00-\u9fffA-Za-z0-9]")
 _PUNCT_RE = re.compile(r"[\s。，、！？；：,.!?;:…~—\-「」“”\"'()（）]+")
 
+# 纯语气词/附和词(识别出来是这些就不发起话轮,也不进历史,免得稀释上下文轮次)
+_FILLER_RE = re.compile(
+    r"^(?:嗯哼|嗯嗯|哦哦|好好|对对|是的|对啊|好的|那个|这个|就是|然后|所以|"
+    r"嗯|啊|哦|噢|喔|呃|额|唉|哎|诶|唔|哈|呵|嘿|嘛|呀|吧|呢|好|行|对|是)+$"
+)
+
 
 def _meaningful_message(text: str) -> bool:
     return bool(_WORD_RE.search(text or ""))
+
+
+def is_filler(text: str) -> bool:
+    """整句只是「嗯/啊/哦/对/好的」这类附和词吗(≤8 字且全是语气词)。"""
+    bare = _PUNCT_RE.sub("", text or "")
+    if not bare or len(bare) > 8:
+        return False
+    return bool(_FILLER_RE.match(bare))
 
 
 def _bare(text: str) -> str:

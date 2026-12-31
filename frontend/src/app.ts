@@ -137,6 +137,8 @@ import { AudioPlayer } from './player';
   // 当前回答的气泡(流式文本)
   let assistantBubble: HTMLDivElement | null = null;
   let assistantText = '';
+  // 本轮回答是否被打断:打断后丢弃后续 bot_text,只保留实际播出来的文本进历史
+  let interruptedTurn = false;
   // 本轮回答收到的音频字节数(排查"没声音"用)
   let turnAudioBytes = 0;
   let turnAudioWarned = false;
@@ -163,6 +165,7 @@ import { AudioPlayer } from './player';
       resumeBotAudio: () => player.resume(),
       beginInterrupt: () => {
         player.discard();
+        interruptedTurn = true;
         send({ type: 'interrupt' });
         setStatus('🎤 正在听…(AI 思考继续)');
       },
@@ -326,6 +329,8 @@ import { AudioPlayer } from './player';
     rate?: number;
     content?: string;
     message?: string;
+    spoken?: string;
+    interrupted?: boolean;
   }
 
   function handleServer(msg: ServerMsg): void {
@@ -342,6 +347,7 @@ import { AudioPlayer } from './player';
         break;
       }
       case 'bot_text': {
+        if (interruptedTurn && assistantBubble) break; // 被打断:模型还在流式生成,但用户没在听,不显示也不记
         if (!assistantBubble) {
           assistantBubble = addMessage('assistant', '') as HTMLDivElement;
           assistantText = '';
@@ -352,13 +358,34 @@ import { AudioPlayer } from './player';
         break;
       }
       case 'bot_end': {
-        if (assistantBubble && assistantText.trim()) {
-          history.push({ role: 'assistant', content: assistantText.trim() });
+        // spoken 是服务端实际推给播放器的文本;被打断时只保留这一段,
+        // 避免「用户没听到的后半段」回灌上下文把模型带偏
+        const spoken = typeof msg.spoken === 'string' ? msg.spoken.trim() : '';
+        const wasInterrupted = interruptedTurn || msg.interrupted === true;
+        const finalText = wasInterrupted ? spoken : assistantText.trim() || spoken;
+        if (!assistantBubble && finalText) {
+          assistantBubble = addMessage('assistant', '') as HTMLDivElement;
+        }
+        if (assistantBubble) {
+          assistantBubble.textContent = wasInterrupted
+            ? finalText
+              ? `${finalText} …`
+              : '（已被打断）'
+            : assistantBubble.textContent || '';
+        }
+        if (finalText) {
+          history.push({ role: 'assistant', content: finalText });
           persistSession();
         }
         assistantBubble = null;
         assistantText = '';
-        log('info', 'bot_end(回答结束)');
+        interruptedTurn = false;
+        log(
+          'info',
+          wasInterrupted
+            ? `bot_end(被打断, 只保留播放部分 ${finalText.length} 字)`
+            : `bot_end(回答结束, ${finalText.length} 字)`,
+        );
         settleStatusAfterPlayback();
         void maybeSummarize();
         break;
@@ -460,6 +487,7 @@ import { AudioPlayer } from './player';
     machine.reset();
     interjections.clear();
     send({ type: 'interrupt' });
+    interruptedTurn = true;
     send({ type: 'text', content: text });
     // 用户气泡由服务端回显的 user_text 统一渲染,这里不本地插入,避免重复
     setStatus('💭 思考中…');
