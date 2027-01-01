@@ -100,6 +100,26 @@ def bot_ends(collector) -> list[dict]:
 
 
 @pytest.mark.asyncio
+async def test_llm_text_frames_flow_downstream_for_assistant_history():
+    """文本帧必须继续下传:下游的 assistant aggregator 靠它把本轮回答记进上下文。
+
+    之前 speaker 把 LLMTextFrame 吃掉了,聚合器收不到文本,于是模型在本会话里
+    永远看不到自己刚说过什么(每轮都像第一次回答,反复复读)。
+    """
+    tts, cancel, speaker, collector = make_speaker()
+    frames = [
+        LLMFullResponseStartFrame(),
+        LLMTextFrame(text="甲状腺长得像蝴蝶，"),
+        LLMTextFrame(text="左右两片叶。"),
+        LLMFullResponseEndFrame(),
+    ]
+    await run_speaker_collecting(speaker, collector, frames)
+    texts = [f.text for f in collector.frames if isinstance(f, LLMTextFrame)]
+    assert texts == ["甲状腺长得像蝴蝶，", "左右两片叶。"]
+    assert any(isinstance(f, LLMFullResponseEndFrame) for f in collector.frames)
+
+
+@pytest.mark.asyncio
 async def test_full_answer_after_interruption_plays_completely():
     """日志还原时序:话轮开始打断 → 新回答流式 → 结束。全部句子必须出声。"""
     tts, cancel, speaker, collector = make_speaker()

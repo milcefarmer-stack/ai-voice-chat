@@ -236,7 +236,10 @@ class SentenceTTSSpeaker(FrameProcessor):
             self._ensure_worker()
             self._buf += frame.text
             self._enqueue_sentences()
-            return  # 消费:LLMTextFrame 不再下传
+            # 继续下传:下游 assistant aggregator 靠文本帧把本轮回答记进上下文
+            # (吃掉的话模型在会话内就看不到自己刚说过的话,会反复复读)
+            await self.push_frame(frame, direction)
+            return
 
         if isinstance(frame, LLMFullResponseEndFrame):
             self._ensure_worker()
