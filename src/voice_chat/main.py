@@ -57,6 +57,14 @@ def create_app(
 
     app = FastAPI(title="ai-voice-chat (pipecat)", lifespan=lifespan)
 
+    @app.middleware("http")
+    async def _no_store_frontend(request, call_next):
+        response = await call_next(request)
+        # 本地前端会频繁重建,桌面壳必须每次都拿最新产物(vendor 大文件照旧可缓存)
+        if not request.url.path.startswith("/vendor/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
     # ---------- 语音会话 ----------
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket) -> None:

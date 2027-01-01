@@ -63,6 +63,13 @@ def client(tmp_path):
     return TestClient(app)
 
 
+def test_frontend_assets_are_not_cached(client):
+    # 桌面壳里页面要能立刻拿到新构建(否则改完前端还看到旧界面)
+    r = client.get("/app.js")
+    assert r.status_code == 200
+    assert "no-store" in r.headers.get("cache-control", "")
+
+
 def test_config_payload(client):
     cfg = client.get("/api/config").json()
     assert cfg["asrProvider"] == "local-sherpa"

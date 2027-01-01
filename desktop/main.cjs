@@ -133,6 +133,8 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+  // 本地页面跟随后端重建,别用 Chromium 的磁盘缓存(否则改完前端还看到旧界面)
+  app.commandLine.appendSwitch('disable-http-cache');
 
   app.on('second-instance', () => {
     const [win] = BrowserWindow.getAllWindows();
@@ -147,6 +149,11 @@ if (!app.requestSingleInstanceLock()) {
     dlog(`桌面壳启动: electron=${process.versions.electron} appDir=${APP_DIR}`);
     Menu.setApplicationMenu(null);
     allowMicrophone();
+    try {
+      await session.defaultSession.clearCache();
+    } catch {
+      /* 清缓存失败不影响启动 */
+    }
     const win = createWindow();
     const splash = path.join(__dirname, 'splash.html');
     await win.loadFile(splash);
