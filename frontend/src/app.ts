@@ -109,6 +109,7 @@ import { AudioPlayer } from './player';
   interface ChatMessage {
     role: 'user' | 'assistant';
     content: string;
+    ts?: number; // 毫秒时间戳,给后端算「距上一条消息多久」
   }
   let sessionId = localStorage.getItem('sessionId') || newSessionId();
   localStorage.setItem('sessionId', sessionId);
@@ -374,7 +375,7 @@ import { AudioPlayer } from './player';
             : assistantBubble.textContent || '';
         }
         if (finalText) {
-          history.push({ role: 'assistant', content: finalText });
+          history.push({ role: 'assistant', content: finalText, ts: Date.now() });
           persistSession();
         }
         assistantBubble = null;
@@ -398,7 +399,7 @@ import { AudioPlayer } from './player';
         addMessage('user', said);
         if (said) {
           // 用户话轮也要进历史/上下文,否则重连和重载后 LLM 只看到助手自己说过的话
-          history.push({ role: 'user', content: said });
+          history.push({ role: 'user', content: said, ts: Date.now() });
           persistSession();
         }
         setStatus('💭 思考中…');

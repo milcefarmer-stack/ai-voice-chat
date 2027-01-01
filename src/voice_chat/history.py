@@ -137,7 +137,11 @@ def _sanitize_messages(messages) -> list[dict]:
         role, content = m.get("role"), m.get("content")
         if role not in _MESSAGE_ROLES or not isinstance(content, str):
             continue
-        out.append({"role": role, "content": content[:MAX_TEXT]})
+        item = {"role": role, "content": content[:MAX_TEXT]}
+        ts = m.get("ts")
+        if isinstance(ts, (int, float)) and not isinstance(ts, bool):
+            item["ts"] = int(ts)
+        out.append(item)
     return out[-MAX_MESSAGES:]
 
 

@@ -49,6 +49,13 @@ class VoiceChatSession:
         )
 
         context: LLMContext = build_context(settings, history, summary)
+        ts_values = [
+            m.get("ts")
+            for m in history
+            if isinstance(m, dict) and isinstance(m.get("ts"), (int, float))
+        ]
+        # 客户端存的是毫秒时间戳;转成 epoch 秒给动态提示算「距上一条消息多久」
+        last_message_ts = max(ts_values) / 1000 if ts_values else None
         sys_count = sum(1 for m in context.messages if m.get("role") == "system")
         logger.info(
             "[session] 上下文 %d 条: system %d(人设/摘要/临时提醒) + 对话 %d(历史+摘要=%s)",
@@ -66,6 +73,7 @@ class VoiceChatSession:
             context=context,
             llm=llm,
             speed=speed,
+            last_message_ts=last_message_ts,
         )
         worker = PipelineWorker(
             pipeline,

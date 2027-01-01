@@ -5,6 +5,8 @@ import pytest
 from voice_chat.pipeline import (
     build_context,
     build_pipeline,
+    decorate_turn_messages,
+    is_short_ack,
     make_latest_reminder,
     with_latest_reminder,
 )
@@ -99,6 +101,53 @@ def _has(names: list[str], prefix: str) -> bool:
 
 def _idx(names: list[str], prefix: str) -> int:
     return next(i for i, n in enumerate(names) if n.startswith(prefix))
+
+
+def test_decorate_turn_adds_time_hint_gap_and_reminder():
+    from datetime import datetime
+
+    msgs = [
+        {"role": "system", "content": "你是小暖"},
+        {"role": "user", "content": "早点睡吧"},
+        {"role": "assistant", "content": "好呀,那你起来走动走动。"},
+        {"role": "user", "content": "Okay, okay."},
+    ]
+    out = decorate_turn_messages(msgs, now=datetime(2027, 1, 1, 12, 20), gap_seconds=11 * 3600)
+    texts = [m["content"] for m in out if m["role"] == "system"]
+    assert any(t.startswith("时间提示:现在是 12:20") for t in texts)
+    assert any("11 小时" in t for t in texts)
+    assert any("答应或认可" in t for t in texts)
+    # latest_reminder 必须紧挨最后一条 user
+    assert out[-2]["role"] == "latest_reminder"
+    assert out[-1]["role"] == "user"
+    assert out[-2]["content"].startswith("2027-01-01,星期五")
+
+
+def test_decorate_turn_replaces_previous_dynamic_notes():
+    from datetime import datetime
+
+    msgs = [
+        {"role": "user", "content": "早安"},
+        {"role": "assistant", "content": "早安呀。"},
+        {"role": "user", "content": "现在几点"},
+    ]
+    first = decorate_turn_messages(msgs, now=datetime(2027, 1, 1, 12, 20), gap_seconds=4000)
+    second = decorate_turn_messages(first, now=datetime(2027, 1, 1, 12, 30), gap_seconds=600)
+    hints = [m for m in second if m["role"] == "system" and m["content"].startswith("时间提示:")]
+    assert len(hints) == 1
+    assert "12:30" in hints[0]["content"]
+    assert "约 10 分钟" in hints[0]["content"]
+    assert sum(1 for m in second if m["role"] == "latest_reminder") == 1
+
+
+def test_is_short_ack():
+    assert is_short_ack("Okay, okay.")
+    assert is_short_ack("好")
+    assert is_short_ack("收到")
+    assert is_short_ack("对呀对呀")
+    assert not is_short_ack("好的,别说这个了")
+    assert not is_short_ack("上班好累")
+    assert not is_short_ack("")
 
 
 def test_is_filler_only_matches_pure_interjections():

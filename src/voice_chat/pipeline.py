@@ -501,13 +501,117 @@ def with_latest_reminder(messages: list[dict], now: datetime | None = None) -> l
     return kept[:idx] + [make_latest_reminder(now)] + kept[idx:]
 
 
+# ---------- 每轮动态提示(时间感知 / 复读 / 停话题 / 短应答承接) ----------
+
+TIME_HINT_PREFIX = "时间提示:"
+# 用户用「好/行/OK/收到」这类短应答答应了助手的提议时补的一句
+SHORT_ACK_REMINDER = (
+    "对方这句是在答应或认可你刚才的提议;简短应一声就好,"
+    "别把它当成对你的夸奖,也别把刚才问过的事再重复问一遍。"
+)
+_ACK_RE = re.compile(
+    r"^(?:okay|ok|好呀|好的|好吧|好嘞|好|行吧|行|可以|没问题|收到|是的|是呀|是啊|对呀|对啊|对|嗯嗯|嗯)+$",
+    re.IGNORECASE,
+)
+
+
+def _is_dynamic_note(m: dict) -> bool:
+    """上一轮注入的动态提示(每次调用前全部剥掉重新算,防止过期)。"""
+    if m.get("role") == "latest_reminder":
+        return True
+    if m.get("role") != "system":
+        return False
+    content = m.get("content") or ""
+    return content in (REPEAT_REMINDER, STOP_TOPIC_REMINDER, SHORT_ACK_REMINDER) or content.startswith(
+        TIME_HINT_PREFIX
+    )
+
+
+def is_short_ack(text: str) -> bool:
+    """「好/行/OK/收到/对呀对呀」这类只表示答应的短回应。"""
+    bare = _bare(text).lower()
+    return bool(bare) and len(bare) <= 12 and bool(_ACK_RE.match(bare))
+
+
+def _human_gap(seconds: float) -> str:
+    if seconds < 60:
+        return f"{int(seconds)} 秒"
+    if seconds < 3600:
+        return f"{int(round(seconds / 60))} 分钟"
+    if seconds < 86400:
+        return f"{round(seconds / 3600, 1):g} 小时"
+    return f"{int(round(seconds / 86400))} 天"
+
+
+def make_time_hint(now: datetime, gap_seconds: float | None = None) -> dict:
+    text = f"{TIME_HINT_PREFIX}现在是 {now:%H:%M}"
+    if gap_seconds is not None and gap_seconds >= 600:
+        text += f",距离上一条消息约 {_human_gap(gap_seconds)}"
+    text += "。"
+    return {"role": "system", "content": text}
+
+
+def decorate_turn_messages(
+    messages: list[dict],
+    *,
+    now: datetime | None = None,
+    gap_seconds: float | None = None,
+) -> list[dict]:
+    """每次 LLM 调用前刷新动态提示(时间/日期元信息/条件提醒),全部插在最后一条 user 前面。
+
+    这些提示只在本次调用有效:下一轮先剥掉旧的全部重算,所以时间不会过期。
+    """
+    now = now or datetime.now(_USER_TZ)
+    base = [m for m in messages if not _is_dynamic_note(m)]
+    idx = next((i for i in range(len(base) - 1, -1, -1) if base[i].get("role") == "user"), None)
+    if idx is None:
+        return base
+    assistant_texts = [
+        m["content"]
+        for m in base
+        if m.get("role") == "assistant"
+        and isinstance(m.get("content"), str)
+        and _meaningful_message(m["content"])
+    ]
+    last_user = base[idx].get("content") or ""
+    notes: list[dict] = [make_time_hint(now, gap_seconds)]
+    repeat = False
+    if len(assistant_texts) >= 2:
+        repeat = _looks_like_repeat(
+            assistant_texts[-2], assistant_texts[-1]
+        ) or _repeats_earlier_phrases(assistant_texts[:-1], assistant_texts[-1])
+    if repeat:
+        notes.append({"role": "system", "content": REPEAT_REMINDER})
+    if _STOP_TOPIC_RE.search(last_user):
+        notes.append({"role": "system", "content": STOP_TOPIC_REMINDER})
+    if assistant_texts and is_short_ack(last_user):
+        notes.append({"role": "system", "content": SHORT_ACK_REMINDER})
+    notes.append(make_latest_reminder(now))  # 必须紧跟 user
+    return base[:idx] + notes + base[idx:]
+
+
 class LatestReminderInjector(FrameProcessor):
-    """每次 LLM 调用前刷新 latest_reminder:让模型知道此刻日期/地点/平台/语言。"""
+    """每次 LLM 调用前刷新动态提示:时间/日期元信息 + 复读/停话题/短应答提醒。
+
+    注入的默认由用户元信息 role 承载,其余是临时 system 消息,
+    都紧贴最后一条 user;每轮重算,不会在上下文里累积过期副本。
+    """
+
+    def __init__(self, *, initial_last_ts: float | None = None, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._last_ts = initial_last_ts  # 上一条消息的时间戳(epoch 秒),用于算间隔
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
         if isinstance(frame, LLMContextFrame):
-            frame.context.set_messages(with_latest_reminder(frame.context.get_messages()))
+            now = datetime.now(_USER_TZ)
+            gap = (now.timestamp() - self._last_ts) if self._last_ts else None
+            frame.context.set_messages(
+                decorate_turn_messages(
+                    frame.context.get_messages(), now=now, gap_seconds=gap
+                )
+            )
+            self._last_ts = now.timestamp()
         await self.push_frame(frame, direction)
 
 
@@ -520,6 +624,7 @@ def build_pipeline(
     context: LLMContext,
     llm: FrameProcessor,
     speed: float | None = None,
+    last_message_ts: float | None = None,
 ) -> tuple[Pipeline, LLMContextAggregatorPair]:
     aggregator = LLMContextAggregatorPair(
         context,
@@ -542,7 +647,7 @@ def build_pipeline(
         processors.append(UtteranceSTTService(stt))
     processors += [
         aggregator.user(),
-        LatestReminderInjector(),
+        LatestReminderInjector(initial_last_ts=last_message_ts),
         llm,
         BotTextRelay(),
     ]
