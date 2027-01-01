@@ -13,6 +13,7 @@
 import { InterjectionBuffer } from './interjectionBuffer';
 import { InterruptionStateMachine } from './interruption';
 import { AudioPlayer } from './player';
+import { alignFoldEnd } from './summaryCut';
 
 (() => {
   'use strict';
@@ -231,7 +232,7 @@ const voiceSelect = document.getElementById('voice-select') as HTMLSelectElement
     if (summarizing) return;
     if (history.length - summarizedUpTo <= SUMMARY_TRIGGER) return;
     if (Date.now() - summarizeFailedAt < 30000) return;
-    const foldEnd = history.length - CONTEXT_LIMIT;
+    const foldEnd = alignFoldEnd(history, history.length - CONTEXT_LIMIT, summarizedUpTo);
     const chunk = history.slice(summarizedUpTo, foldEnd);
     if (!chunk.length) return;
     summarizing = true;
