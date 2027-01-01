@@ -513,6 +513,10 @@ _ACK_RE = re.compile(
     r"^(?:okay|ok|好呀|好的|好吧|好嘞|好|行吧|行|可以|没问题|收到|是的|是呀|是啊|对呀|对啊|对|嗯嗯|嗯)+$",
     re.IGNORECASE,
 )
+# 只有用户问起时间/日期、或隔了很久才重新开口时才注入时间提示,
+# 否则模型会每轮都「现在十二点半啦…」地报时(实测干扰)。
+_TIME_ASK_RE = re.compile(r"几点|点钟|时间|日期|星期几|周几|几号|什么时候|几时")
+_TIME_GAP_THRESHOLD = 600  # 秒:超过 10 分钟没说话,重新开口时提醒一次当前时间
 
 
 def _is_dynamic_note(m: dict) -> bool:
@@ -545,10 +549,21 @@ def _human_gap(seconds: float) -> str:
 
 def make_time_hint(now: datetime, gap_seconds: float | None = None) -> dict:
     text = f"{TIME_HINT_PREFIX}现在是 {now:%H:%M}"
-    if gap_seconds is not None and gap_seconds >= 600:
+    if gap_seconds is not None and gap_seconds >= _TIME_GAP_THRESHOLD:
         text += f",距离上一条消息约 {_human_gap(gap_seconds)}"
     text += "。"
     return {"role": "system", "content": text}
+
+
+def _should_include_time_hint(
+    last_user: str, gap_seconds: float | None, has_history: bool
+) -> bool:
+    """时间提示只在需要时注入:用户问起时间/日期、隔了很久重开、或会话还没聊过。"""
+    if not has_history:
+        return True
+    if gap_seconds is not None and gap_seconds >= _TIME_GAP_THRESHOLD:
+        return True
+    return bool(_TIME_ASK_RE.search(last_user or ""))
 
 
 def decorate_turn_messages(
@@ -560,6 +575,7 @@ def decorate_turn_messages(
     """每次 LLM 调用前刷新动态提示(时间/日期元信息/条件提醒),全部插在最后一条 user 前面。
 
     这些提示只在本次调用有效:下一轮先剥掉旧的全部重算,所以时间不会过期。
+    时间提示按需注入(问时间/长间隔/首轮),避免模型每轮都主动报时。
     """
     now = now or datetime.now(_USER_TZ)
     base = [m for m in messages if not _is_dynamic_note(m)]
@@ -574,7 +590,12 @@ def decorate_turn_messages(
         and _meaningful_message(m["content"])
     ]
     last_user = base[idx].get("content") or ""
-    notes: list[dict] = [make_time_hint(now, gap_seconds)]
+    has_history = any(
+        m.get("role") in ("user", "assistant") for m in base[:idx]
+    )
+    notes: list[dict] = []
+    if _should_include_time_hint(last_user, gap_seconds, has_history):
+        notes.append(make_time_hint(now, gap_seconds))
     repeat = False
     if len(assistant_texts) >= 2:
         repeat = _looks_like_repeat(

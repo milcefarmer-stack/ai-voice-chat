@@ -140,6 +140,35 @@ def test_decorate_turn_replaces_previous_dynamic_notes():
     assert sum(1 for m in second if m["role"] == "latest_reminder") == 1
 
 
+def test_decorate_turn_omits_time_hint_in_normal_chitchat():
+    from datetime import datetime
+
+    msgs = [
+        {"role": "user", "content": "刚点的外卖"},
+        {"role": "assistant", "content": "点的啥好吃的呀？"},
+        {"role": "user", "content": "轻食"},
+    ]
+    out = decorate_turn_messages(msgs, now=datetime(2027, 1, 1, 12, 30), gap_seconds=30)
+    assert not any(
+        m["role"] == "system" and m["content"].startswith("时间提示:") for m in out
+    )
+    # 日期元信息仍在
+    assert out[-2]["role"] == "latest_reminder"
+
+
+def test_decorate_turn_time_hint_when_asked():
+    from datetime import datetime
+
+    msgs = [
+        {"role": "user", "content": "刚点的外卖"},
+        {"role": "assistant", "content": "点的啥好吃的呀？"},
+        {"role": "user", "content": "现在几点了"},
+    ]
+    out = decorate_turn_messages(msgs, now=datetime(2027, 1, 1, 12, 30), gap_seconds=30)
+    hints = [m for m in out if m["role"] == "system" and m["content"].startswith("时间提示:")]
+    assert len(hints) == 1 and "12:30" in hints[0]["content"]
+
+
 def test_is_short_ack():
     assert is_short_ack("Okay, okay.")
     assert is_short_ack("好")
