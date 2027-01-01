@@ -108,7 +108,7 @@ def _looks_like_repeat(prev: str, last: str) -> bool:
     if a == b:
         return True
     common = 0
-    for x, y in zip(a, b):
+    for x, y in zip(a, b, strict=False):
         if x != y:
             break
         common += 1
@@ -146,7 +146,9 @@ def build_context(
     人设原样包在 <persona> 里(高优先级只放「你是谁」),旧对话摘要包在
     <memory> 里;复读/停话题/短应答等提醒不在这里,由每轮动态注入。
     """
-    messages: list[dict] = [{"role": "system", "content": _wrap(PERSONA_TAG, settings.llm.system_prompt)}]
+    messages: list[dict] = [
+        {"role": "system", "content": _wrap(PERSONA_TAG, settings.llm.system_prompt)}
+    ]
     if summary and summary.strip():
         memory = (
             f"<{MEMORY_TAG}>\n"
@@ -236,9 +238,7 @@ def make_time_hint(now: datetime, gap_seconds: float | None = None) -> dict:
     return _tagged_message(TIME_TAG, text + "。")
 
 
-def _should_include_time_hint(
-    last_user: str, gap_seconds: float | None, has_history: bool
-) -> bool:
+def _should_include_time_hint(last_user: str, gap_seconds: float | None, has_history: bool) -> bool:
     """时间提示只在需要时注入:用户问起时间/日期、隔了很久重开、或会话还没聊过。"""
     if not has_history:
         return True
@@ -307,9 +307,7 @@ class LatestReminderInjector(FrameProcessor):
             now = datetime.now(_USER_TZ)
             gap = (now.timestamp() - self._last_ts) if self._last_ts else None
             frame.context.set_messages(
-                decorate_turn_messages(
-                    frame.context.get_messages(), now=now, gap_seconds=gap
-                )
+                decorate_turn_messages(frame.context.get_messages(), now=now, gap_seconds=gap)
             )
             self._last_ts = now.timestamp()
         await self.push_frame(frame, direction)
