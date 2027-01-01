@@ -36,6 +36,7 @@ import { AudioPlayer } from './player';
   const statusEl = document.getElementById('status') as HTMLElement;
   const langSelect = document.getElementById('lang-select') as HTMLSelectElement;
   const speedSelect = document.getElementById('speed-select') as HTMLSelectElement;
+const voiceSelect = document.getElementById('voice-select') as HTMLSelectElement;
   const thinkingSelect = document.getElementById('thinking-select') as HTMLSelectElement;
   const sttWarning = document.getElementById('stt-warning') as HTMLElement;
   const micSelect = document.getElementById('mic-select') as HTMLSelectElement;
@@ -157,6 +158,15 @@ import { AudioPlayer } from './player';
   if (savedThinking === 'on' || savedThinking === 'off') thinkingSelect.value = savedThinking;
   function currentThinking(): 'on' | 'off' {
     return thinkingSelect.value === 'off' ? 'off' : 'on';
+  }
+
+  // 音色:会话级,改动后重连生效(与语速/思考一致)
+  const savedVoice = localStorage.getItem('tts-voice');
+  if (savedVoice && Array.from(voiceSelect.options).some((o) => o.value === savedVoice)) {
+    voiceSelect.value = savedVoice;
+  }
+  function currentVoice(): string {
+    return voiceSelect.value || 'suqing';
   }
 
   // 定时器包装:window.setTimeout 必须以 window 为 this 调用。
@@ -290,7 +300,7 @@ import { AudioPlayer } from './player';
       const u = history.filter((m) => m.role === 'user').length;
       const a = history.filter((m) => m.role === 'assistant').length;
       log('info', `ws 已连接 → 发送 hello(历史 ${history.length} 条,用户 ${u} / 助手 ${a};带最近 ${Math.min(history.length, CONTEXT_LIMIT)} 条 + 摘要 ${summary.length} 字,思考=${currentThinking()})`);
-      send({ type: 'hello', messages: history.slice(-CONTEXT_LIMIT), summary, speed: currentSpeed(), thinking: currentThinking() });
+      send({ type: 'hello', messages: history.slice(-CONTEXT_LIMIT), summary, speed: currentSpeed(), thinking: currentThinking(), voice: currentVoice() });
       flushOutbox();
       if (listening) setStatus('🟢 聆听中…');
     };
@@ -984,6 +994,11 @@ import { AudioPlayer } from './player';
     localStorage.setItem('tts-speed', speedSelect.value);
     connect(); // 语速会话级生效:重连
   });
+  voiceSelect.addEventListener('change', () => {
+    localStorage.setItem('tts-voice', currentVoice());
+    log('info', `音色切换 → ${currentVoice()},重连生效`);
+    connect(); // 音色会话级生效:重连
+  });
   thinkingSelect.addEventListener('change', () => {
     localStorage.setItem('llm-thinking', currentThinking());
     log('info', `思考开关切换 → ${currentThinking()},重连生效`);
@@ -1050,6 +1065,18 @@ import { AudioPlayer } from './player';
     .then(async (cfg) => {
       configBar.hidden = false;
       renderConfig(cfg);
+      const voices = (cfg as { ttsVoices?: unknown }).ttsVoices;
+      if (Array.isArray(voices) && voices.length) {
+        const keep = currentVoice();
+        voiceSelect.innerHTML = '';
+        for (const v of voices) {
+          const opt = document.createElement('option');
+          opt.value = String(v);
+          opt.textContent = String(v);
+          voiceSelect.appendChild(opt);
+        }
+        if (Array.from(voiceSelect.options).some((o) => o.value === keep)) voiceSelect.value = keep;
+      }
       log(
         'info',
         `前端启动: electron=${/Electron/i.test(navigator.userAgent)} model=${cfg.model} ` +

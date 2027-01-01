@@ -23,6 +23,7 @@ from .services import (
     audio8_health,
     effective_stt_provider,
     effective_tts_provider,
+    mili_voices,
 )
 from .services.sherpa_engine import _decode_wav, _f32_to_pcm16
 from .settings import PROJECT_ROOT, Settings, clamp_speed
@@ -92,6 +93,7 @@ class CompatApi:
             "ttsSampleRate": tts_sr or None,
             "ttsModel": "mili-tts" if tts_provider == "local-mili" else s.tts.model,
             "ttsVoice": s.mili_tts.voice if tts_provider == "local-mili" else s.tts.voice,
+            "ttsVoices": mili_voices(tts_engine) if tts_provider == "local-mili" else [],
         }
 
     def _audio8_onnx_health(self, url: str) -> tuple[bool, str | None, int]:

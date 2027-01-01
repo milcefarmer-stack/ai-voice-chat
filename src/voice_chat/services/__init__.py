@@ -83,6 +83,18 @@ class TTSProvider(Protocol):
     def speak(self, text: str) -> AsyncIterator[bytes]: ...
 
 
+DEFAULT_MILI_VOICES = ("suqing", "linxi", "luchuan")
+
+
+def mili_voices(engine: MiliEngine | None) -> list[str]:
+    """本地 mili-tts 可用音色(优先问引擎,没起来就退回默认三个)。"""
+    try:
+        voices = [v for v in (engine.voices() if engine is not None else []) if isinstance(v, str)]
+    except Exception:  # noqa: BLE001 — 假引擎/未初始化
+        voices = []
+    return voices or list(DEFAULT_MILI_VOICES)
+
+
 class MiliTTS:
     """本地 mili-tts 合成:逐句 PCM 块流出;打断由 should_stop 传给引擎。"""
 
@@ -93,10 +105,11 @@ class MiliTTS:
         settings: Settings,
         speed: float | None = None,
         should_stop=None,
+        voice: str | None = None,
     ) -> None:
         self._engine = engine
         self._speed = speed or settings.tts.speed
-        self._voice = settings.mili_tts.voice
+        self._voice = voice or settings.mili_tts.voice
         self._should_stop = should_stop
         self.sample_rate = engine.sample_rate
 
@@ -290,11 +303,18 @@ def create_stt_service(settings: Settings, engine: SherpaEngine) -> STTProvider 
 
 
 def create_tts_service(
-    settings: Settings, tts_engine: MiliEngine, *, speed: float | None = None, should_stop=None
+    settings: Settings,
+    tts_engine: MiliEngine,
+    *,
+    speed: float | None = None,
+    should_stop=None,
+    voice: str | None = None,
 ) -> TTSProvider | None:
     match _tts_choice(settings, tts_engine):
         case ProviderChoice.LOCAL:
-            return MiliTTS(tts_engine, settings=settings, speed=speed, should_stop=should_stop)
+            return MiliTTS(
+                tts_engine, settings=settings, speed=speed, should_stop=should_stop, voice=voice
+            )
         case ProviderChoice.CLOUD:
             return SiliconFlowTTS(settings=settings, speed=speed, should_stop=should_stop)
         case ProviderChoice.AUDIO8:

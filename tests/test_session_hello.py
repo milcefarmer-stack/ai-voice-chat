@@ -29,7 +29,7 @@ class _FakeWS:
 
 def test_handshake_reads_thinking_toggle():
     sess = VoiceChatSession(settings=_settings(), engine=None, tts_engine=None)
-    history, speed, summary, thinking = asyncio.run(
+    history, speed, summary, thinking, voice = asyncio.run(
         sess._handshake(
             _FakeWS(
                 {
@@ -38,6 +38,7 @@ def test_handshake_reads_thinking_toggle():
                     "speed": 1.2,
                     "summary": "旧事",
                     "thinking": "on",
+                    "voice": "linxi",
                 }
             )
         )
@@ -46,11 +47,28 @@ def test_handshake_reads_thinking_toggle():
     assert speed == 1.2
     assert summary == "旧事"
     assert thinking == "on"
+    assert voice == "linxi"
 
 
 def test_handshake_ignores_unknown_thinking_value():
     sess = VoiceChatSession(settings=_settings(), engine=None, tts_engine=None)
-    _history, _speed, _summary, thinking = asyncio.run(
-        sess._handshake(_FakeWS({"type": "hello", "messages": [], "thinking": "maybe"}))
+    _history, _speed, _summary, thinking, voice = asyncio.run(
+        sess._handshake(
+            _FakeWS({"type": "hello", "messages": [], "thinking": "maybe", "voice": "nope"})
+        )
     )
     assert thinking is None
+    assert voice is None
+
+
+def test_mili_tts_voice_override():
+    from voice_chat.services import MiliTTS
+
+    class _Eng:
+        sample_rate = 24000
+
+    sess_settings = _settings()
+    tts = MiliTTS(_Eng(), settings=sess_settings, voice="linxi")
+    assert tts._voice == "linxi"
+    default_tts = MiliTTS(_Eng(), settings=sess_settings)
+    assert default_tts._voice == sess_settings.mili_tts.voice

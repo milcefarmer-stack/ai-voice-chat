@@ -360,6 +360,7 @@ def build_pipeline(
     llm: FrameProcessor,
     speed: float | None = None,
     last_message_ts: float | None = None,
+    voice: str | None = None,
 ) -> tuple[Pipeline, LLMContextAggregatorPair]:
     aggregator = LLMContextAggregatorPair(
         context,
@@ -387,7 +388,7 @@ def build_pipeline(
         BotTextRelay(),
     ]
     tts = create_tts_service(
-        settings, tts_engine, speed=speed, should_stop=interrupt_event.is_set
+        settings, tts_engine, speed=speed, should_stop=interrupt_event.is_set, voice=voice
     )
     if tts is not None:
         processors.append(SentenceTTSSpeaker(tts, cancel=interrupt_event))

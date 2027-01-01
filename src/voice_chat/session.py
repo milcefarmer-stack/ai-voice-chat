@@ -23,7 +23,7 @@ from pipecat.workers.runner import WorkerRunner
 from .context import build_context
 from .pipeline import build_pipeline
 from .serializers import VoiceChatSerializer
-from .services import SherpaEngine
+from .services import SherpaEngine, mili_voices
 from .settings import Settings
 
 HELLO_TIMEOUT_SECS = 10.0
@@ -36,7 +36,7 @@ class VoiceChatSession:
         self._tts_engine = tts_engine
 
     async def run(self, ws: WebSocket) -> None:
-        history, speed, summary, thinking = await self._handshake(ws)
+        history, speed, summary, thinking, voice = await self._handshake(ws)
         settings = self._settings
 
         serializer = VoiceChatSerializer()
@@ -84,6 +84,7 @@ class VoiceChatSession:
             llm=llm,
             speed=speed,
             last_message_ts=last_message_ts,
+            voice=voice,
         )
         worker = PipelineWorker(
             pipeline,
@@ -129,16 +130,19 @@ class VoiceChatSession:
             ),
         )
 
-    async def _handshake(self, ws: WebSocket) -> tuple[list[dict], float | None, str, str | None]:
-        """等待 hello(客户端发 {"type":"hello","messages":[...],"summary":"...","speed":1.0,"thinking":"on"})。"""
+    async def _handshake(
+        self, ws: WebSocket
+    ) -> tuple[list[dict], float | None, str, str | None, str | None]:
+        """等待 hello:{"type":"hello","messages":[...],"summary":"...",
+        "speed":1.0,"thinking":"on","voice":"suqing"}。"""
         try:
             hello = await asyncio.wait_for(ws.receive_json(), timeout=HELLO_TIMEOUT_SECS)
         except TimeoutError:
             logger.warning("[session] 客户端 10s 内未发 hello,按空历史继续")
-            return [], None, "", None
+            return [], None, "", None, None
         if not isinstance(hello, dict) or hello.get("type") != "hello":
             logger.warning("[session] 首条消息不是 hello,按空历史继续")
-            return [], None, "", None
+            return [], None, "", None, None
         messages = hello.get("messages")
         history = [m for m in messages if isinstance(m, dict)] if isinstance(messages, list) else []
         speed = hello.get("speed")
@@ -149,9 +153,16 @@ class VoiceChatSession:
             if isinstance(raw_thinking, str) and raw_thinking.strip().lower() in ("on", "off")
             else None
         )
+        raw_voice = hello.get("voice")
+        voice = (
+            raw_voice.strip()
+            if isinstance(raw_voice, str) and raw_voice.strip() in mili_voices(self._tts_engine)
+            else None
+        )
         return (
             history,
             (float(speed) if isinstance(speed, (int, float)) and speed > 0 else None),
             summary,
             thinking,
+            voice,
         )
