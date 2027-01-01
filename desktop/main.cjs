@@ -5,7 +5,7 @@ const { app, BrowserWindow, Menu, session, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const http = require('node:http');
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 
 const APP_URL = 'http://127.0.0.1:3000';
 const TITLEBAR = { color: '#0d0e14', symbolColor: '#c7cede', height: 34 };
@@ -91,6 +91,43 @@ function allowMicrophone() {
   ses.setPermissionCheckHandler((_wc, permission) => MIC_PERMISSIONS.has(permission));
 }
 
+// 关窗口时把后端一起停掉(scripts/start.ps1 会把 PID 写进 .server.pid)
+function stopBackend() {
+  const pidFile = path.join(APP_DIR, '.server.pid');
+  let pid = null;
+  try {
+    const raw = fs.readFileSync(pidFile, 'utf8').trim();
+    if (/^\d+$/.test(raw)) pid = Number(raw);
+  } catch {
+    return;
+  }
+  if (!pid) return;
+  // 先确认这个 PID 还是 python,避免 PID 被系统复用后误杀别的程序
+  try {
+    const out = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/NH'], {
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    if (!/python/i.test(out)) {
+      dlog(`关闭时跳过后端清理:PID ${pid} 已不是 python`);
+      return;
+    }
+  } catch {
+    /* tasklist 查不到就按原 PID 试一次 */
+  }
+  try {
+    process.kill(pid);
+    dlog(`关闭桌面壳:已停止后端 PID ${pid}`);
+  } catch (e) {
+    dlog(`停止后端 PID ${pid} 失败: ${e.message}`);
+  }
+  try {
+    fs.unlinkSync(pidFile);
+  } catch {
+    /* 删不掉不影响退出 */
+  }
+}
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 480,
@@ -167,5 +204,9 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('window-all-closed', () => {
     app.quit();
+  });
+
+  app.on('will-quit', () => {
+    stopBackend();
   });
 }
