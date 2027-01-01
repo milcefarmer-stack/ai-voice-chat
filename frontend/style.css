@@ -192,34 +192,42 @@ html.is-desktop .titlebar {
 }
 
 .compact-bar {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 2px;
+  gap: 5px;
   color: var(--muted);
   font-size: 11px;
+  line-height: 1;
   white-space: nowrap;
+  user-select: none;
 }
 
-.compact-track {
-  flex: 1;
-  height: 4px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.08);
-  overflow: hidden;
+.compact-ring {
+  width: 14px;
+  height: 14px;
+  transform: rotate(-90deg);
 }
 
-.compact-track i {
-  display: block;
-  height: 100%;
-  width: 0%;
-  border-radius: 2px;
-  background: var(--accent-grad);
-  transition: width 0.3s ease;
+.compact-ring-bg,
+.compact-ring-fg {
+  fill: none;
+  stroke-width: 2.4;
 }
 
-.compact-bar.summarizing .compact-track i {
-  opacity: 0.55;
+.compact-ring-bg {
+  stroke: rgba(255, 255, 255, 0.14);
+}
+
+.compact-ring-fg {
+  stroke: #aab2c4;
+  stroke-linecap: round;
+  stroke-dasharray: 47.12;
+  stroke-dashoffset: 47.12;
+  transition: stroke-dashoffset 0.3s ease;
+}
+
+.compact-bar.summarizing .compact-ring-fg {
+  opacity: 0.5;
 }
 
 .config-bar code {

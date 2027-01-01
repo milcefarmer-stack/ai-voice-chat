@@ -39,7 +39,7 @@ import { alignFoldEnd, compactionProgress } from './summaryCut';
   const speedSelect = document.getElementById('speed-select') as HTMLSelectElement;
 const voiceSelect = document.getElementById('voice-select') as HTMLSelectElement;
 const compactBar = document.getElementById('compact-bar') as HTMLElement;
-const compactFill = document.getElementById('compact-fill') as HTMLElement;
+const compactRingFg = document.getElementById('compact-ring-fg') as unknown as SVGCircleElement;
 const compactText = document.getElementById('compact-text') as HTMLElement;
   const thinkingSelect = document.getElementById('thinking-select') as HTMLSelectElement;
   const sttWarning = document.getElementById('stt-warning') as HTMLElement;
@@ -231,19 +231,24 @@ const compactText = document.getElementById('compact-text') as HTMLElement;
    * 旧对话滚动摘要:历史超过 50 条时,把「除最近 40 条以外」的未摘要部分交给后端压成摘要。
    * 摘要与折叠位置随会话持久化,重连/刷新后仍能带上。
    */
+  const COMPACT_RING_LEN = 2 * Math.PI * 7.5; // 与 svg 里 r=7.5 对应
+
   function updateCompactBar(): void {
     const pending = Math.max(0, history.length - summarizedUpTo);
     const p = compactionProgress(pending, SUMMARY_TRIGGER);
     compactBar.hidden = false;
     compactBar.classList.toggle('summarizing', summarizing);
-    compactFill.style.width = `${p.percent}%`;
-    compactText.textContent = summarizing
-      ? `旧对话压缩中…（${p.used}/${p.total} 条未归档）`
-      : `记忆压缩 ${p.used}/${p.total} 条` +
-        (p.remaining > 0 ? ` · 还差 ${p.remaining} 条触发` : ' · 即将压缩');
+    compactRingFg.style.strokeDashoffset = String(COMPACT_RING_LEN * (1 - p.percent / 100));
+    compactText.textContent = summarizing ? '整理中' : `${p.percent}%`;
     compactBar.title =
-      `旧消息超过 ${SUMMARY_TRIGGER} 条自动压成摘要（最近 ${CONTEXT_LIMIT} 条原话保留）\n` +
-      `已归档前 ${summarizedUpTo} 条 · 摘要 ${summary.length} 字`;
+      `记忆压缩 ${p.used}/${p.total} 条` +
+      (summarizing
+        ? ' · 正在整理旧对话…'
+        : p.remaining > 0
+          ? ` · 还差 ${p.remaining} 条触发摘要`
+          : ' · 即将压缩') +
+      `\n旧消息超过 ${SUMMARY_TRIGGER} 条自动压成摘要，最近 ${CONTEXT_LIMIT} 条原话保留` +
+      `\n已归档前 ${summarizedUpTo} 条 · 摘要 ${summary.length} 字`;
   }
 
   async function maybeSummarize(): Promise<void> {

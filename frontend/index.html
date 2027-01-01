@@ -41,11 +41,6 @@
 
     <div id="config-bar" class="config-bar" hidden></div>
 
-    <div id="compact-bar" class="compact-bar" hidden>
-      <div class="compact-track"><i id="compact-fill"></i></div>
-      <span id="compact-text">记忆压缩 0/35</span>
-    </div>
-
     <section id="chat-log" class="chat-log" aria-live="polite"></section>
 
     <section id="history-panel" class="history-panel" hidden></section>
@@ -56,6 +51,13 @@
         <button id="send-btn" class="send-btn" title="发送">发送</button>
       </div>
       <div class="toolbar">
+        <div id="compact-bar" class="compact-bar" hidden>
+          <svg class="compact-ring" viewBox="0 0 20 20" aria-hidden="true">
+            <circle class="compact-ring-bg" cx="10" cy="10" r="7.5"></circle>
+            <circle id="compact-ring-fg" class="compact-ring-fg" cx="10" cy="10" r="7.5"></circle>
+          </svg>
+          <span id="compact-text">0%</span>
+        </div>
         <button id="listen-btn" class="primary">⏸ 暂停聆听</button>
         <button id="clear-btn" class="ghost">清空对话</button>
         <label class="chip">语速
