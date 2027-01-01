@@ -49,7 +49,16 @@ class VoiceChatSession:
             ),
         )
 
-        context: LLMContext = build_context(settings, history, summary)
+        thinking_enabled = settings.llm_thinking_payload(thinking) == {
+            "thinking": {"type": "enabled"}
+        }
+        context: LLMContext = build_context(
+            settings, history, summary, with_tools=not thinking_enabled
+        )
+        if thinking_enabled:
+            logger.warning(
+                "[session] 思考模式开启:本轮不加载联网搜索工具(DeepSeek 思考模式的工具调用需回传 reasoning_content)"
+            )
         ts_values = [
             m.get("ts")
             for m in history

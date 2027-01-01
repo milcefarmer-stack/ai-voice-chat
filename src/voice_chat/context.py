@@ -149,7 +149,11 @@ def is_short_ack(text: str) -> bool:
 
 
 def build_context(
-    settings: Settings, history: list[dict], summary: str | None = None
+    settings: Settings,
+    history: list[dict],
+    summary: str | None = None,
+    *,
+    with_tools: bool = True,
 ) -> LLMContext:
     """会话种子上下文:<persona> + <memory> + 最近 CONTEXT_MESSAGES 条原话。
 
@@ -176,6 +180,10 @@ def build_context(
         and _meaningful_message(m["content"])
     ]
     messages += valid[-CONTEXT_MESSAGES:]
+    if not with_tools:
+        # DeepSeek 思考模式下工具调用必须回传 reasoning_content,pipecat 没保留,
+        # 第二轮会 400;所以思考开着时不带工具(搜索和思考暂时二选一)
+        return LLMContext(messages=messages)
     # 联网搜索工具:模型自己判断要不要用(FunctionSchema 带 handler,LLM 服务自动注册)
     return LLMContext(messages=messages, tools=[WEB_SEARCH_SCHEMA])
 

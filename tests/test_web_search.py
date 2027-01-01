@@ -94,3 +94,8 @@ def test_context_advertises_web_search_tool():
     ctx = build_context(settings, [{"role": "user", "content": "你好"}])
     names = [t.name for t in ctx.tools.standard_tools]
     assert "web_search" in names
+    # 思考模式开启时不能带工具:DeepSeek 思考模式的工具调用需要回传 reasoning_content
+    ctx_no_tools = build_context(settings, [{"role": "user", "content": "你好"}], with_tools=False)
+    assert not getattr(ctx_no_tools, "tools", None) or not getattr(
+        ctx_no_tools.tools, "standard_tools", []
+    )
