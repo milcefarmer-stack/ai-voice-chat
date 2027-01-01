@@ -57,6 +57,17 @@ def test_llm_thinking_mode_switch():
     assert glm_auto.llm_thinking_disabled is True
 
 
+def test_llm_thinking_payload_allows_per_session_override():
+    base = Settings.from_env(_base())
+    assert base.llm_thinking_payload() == {}
+    assert base.llm_thinking_payload("on") == {"thinking": {"type": "enabled"}}
+    on = Settings.from_env(_base(LLM_THINKING="on"))
+    assert on.llm_thinking_payload("off") == {"thinking": {"type": "disabled"}}
+    glm = Settings.from_env(_base(LLM_MODEL="glm-5.2"))
+    assert glm.llm_thinking_payload("auto") == {"thinking": {"type": "disabled"}}
+    assert glm.llm_thinking_payload("on") == {"thinking": {"type": "enabled"}}
+
+
 def test_llm_penalties_default_and_override():
     s = Settings.from_env(_base())
     assert s.llm.frequency_penalty == 0.4

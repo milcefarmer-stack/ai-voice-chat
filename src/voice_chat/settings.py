@@ -219,16 +219,21 @@ class Settings:
     @property
     def llm_thinking_disabled(self) -> bool:
         """智谱 GLM 默认带思考,语音场景关闭以降低首字延迟(旧版行为)。"""
-        if self.llm.thinking == "off":
-            return True
-        if self.llm.thinking == "on":
-            return False
-        return self.llm.model.startswith("glm-")
+        return self.llm_thinking_payload() == {"thinking": {"type": "disabled"}}
+
+    def llm_thinking_payload(self, mode: str | None = None) -> dict:
+        """请求体里的思考开关载荷(on/off/auto);mode 可被前端单次会话选择覆盖。"""
+        m = (mode or self.llm.thinking or "auto").strip().lower()
+        if m == "on":
+            return {"thinking": {"type": "enabled"}}
+        if m == "off" or (m == "auto" and self.llm.model.startswith("glm-")):
+            return {"thinking": {"type": "disabled"}}
+        return {}
 
     @property
     def llm_thinking_enabled(self) -> bool:
         """显式开启思考(LLM_THINKING=on):请求里带 thinking.type=enabled。"""
-        return self.llm.thinking == "on"
+        return self.llm_thinking_payload() == {"thinking": {"type": "enabled"}}
 
     @property
     def cloud_asr_available(self) -> bool:

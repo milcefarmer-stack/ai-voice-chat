@@ -36,6 +36,7 @@ import { AudioPlayer } from './player';
   const statusEl = document.getElementById('status') as HTMLElement;
   const langSelect = document.getElementById('lang-select') as HTMLSelectElement;
   const speedSelect = document.getElementById('speed-select') as HTMLSelectElement;
+  const thinkingSelect = document.getElementById('thinking-select') as HTMLSelectElement;
   const sttWarning = document.getElementById('stt-warning') as HTMLElement;
   const micSelect = document.getElementById('mic-select') as HTMLSelectElement;
   const historyBtn = document.getElementById('history-btn') as HTMLButtonElement;
@@ -149,6 +150,13 @@ import { AudioPlayer } from './player';
   if (savedSpeed) speedSelect.value = savedSpeed;
   function currentSpeed(): number {
     return Number(speedSelect.value) || 1.0;
+  }
+
+  // 深度思考:会话级,改动后重连生效(与语速一致)
+  const savedThinking = localStorage.getItem('llm-thinking');
+  if (savedThinking === 'on' || savedThinking === 'off') thinkingSelect.value = savedThinking;
+  function currentThinking(): 'on' | 'off' {
+    return thinkingSelect.value === 'off' ? 'off' : 'on';
   }
 
   // 定时器包装:window.setTimeout 必须以 window 为 this 调用。
@@ -281,8 +289,8 @@ import { AudioPlayer } from './player';
     ws.onopen = () => {
       const u = history.filter((m) => m.role === 'user').length;
       const a = history.filter((m) => m.role === 'assistant').length;
-      log('info', `ws 已连接 → 发送 hello(历史 ${history.length} 条,用户 ${u} / 助手 ${a};带最近 ${Math.min(history.length, CONTEXT_LIMIT)} 条 + 摘要 ${summary.length} 字)`);
-      send({ type: 'hello', messages: history.slice(-CONTEXT_LIMIT), summary, speed: currentSpeed() });
+      log('info', `ws 已连接 → 发送 hello(历史 ${history.length} 条,用户 ${u} / 助手 ${a};带最近 ${Math.min(history.length, CONTEXT_LIMIT)} 条 + 摘要 ${summary.length} 字,思考=${currentThinking()})`);
+      send({ type: 'hello', messages: history.slice(-CONTEXT_LIMIT), summary, speed: currentSpeed(), thinking: currentThinking() });
       flushOutbox();
       if (listening) setStatus('🟢 聆听中…');
     };
@@ -975,6 +983,11 @@ import { AudioPlayer } from './player';
   speedSelect.addEventListener('change', () => {
     localStorage.setItem('tts-speed', speedSelect.value);
     connect(); // 语速会话级生效:重连
+  });
+  thinkingSelect.addEventListener('change', () => {
+    localStorage.setItem('llm-thinking', currentThinking());
+    log('info', `思考开关切换 → ${currentThinking()},重连生效`);
+    connect(); // 思考会话级生效:重连
   });
   // 浏览器自动播放策略:首次需要用户手势
   document.addEventListener(

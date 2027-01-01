@@ -35,7 +35,7 @@ class VoiceChatSession:
         self._tts_engine = tts_engine
 
     async def run(self, ws: WebSocket) -> None:
-        history, speed, summary = await self._handshake(ws)
+        history, speed, summary, thinking = await self._handshake(ws)
         settings = self._settings
 
         serializer = VoiceChatSerializer()
@@ -64,7 +64,7 @@ class VoiceChatSession:
             len(context.messages) - sys_count,
             bool(summary.strip()),
         )
-        llm = self._build_llm()
+        llm = self._build_llm(thinking)
         pipeline, _aggregator = build_pipeline(
             settings=settings,
             engine=self._engine,
@@ -100,16 +100,13 @@ class VoiceChatSession:
         await runner.run()
         logger.info("[session] 会话结束")
 
-    def _build_llm(self) -> OpenAILLMService:
+    def _build_llm(self, thinking: str | None = None) -> OpenAILLMService:
         cfg = self._settings.llm
-        # pipecat 把 extra 顶层合并进 create() 调用;智谱的思考开关必须走
-        # openai SDK 的 extra_body 通道才能落到请求体
-        if self._settings.llm_thinking_disabled:
-            extra = {"extra_body": {"thinking": {"type": "disabled"}}}
-        elif self._settings.llm_thinking_enabled:
-            extra = {"extra_body": {"thinking": {"type": "enabled"}}}
-        else:
-            extra = {}
+        # pipecat 把 extra 顶层合并进 create() 调用;思考开关必须走
+        # openai SDK 的 extra_body 通道才能落到请求体。
+        # thinking 来自前端 hello(on/off),没带就按 .env 的 LLM_THINKING
+        payload = self._settings.llm_thinking_payload(thinking)
+        extra = {"extra_body": payload} if payload else {}
         return OpenAILLMService(
             api_key=cfg.api_key or "not-needed",  # Ollama 等本地服务忽略鉴权
             base_url=cfg.base_url,
@@ -122,18 +119,29 @@ class VoiceChatSession:
             ),
         )
 
-    async def _handshake(self, ws: WebSocket) -> tuple[list[dict], float | None, str]:
-        """等待 hello 消息(客户端发 {"type":"hello","messages":[...],"summary":"...","speed":1.0})。"""
+    async def _handshake(self, ws: WebSocket) -> tuple[list[dict], float | None, str, str | None]:
+        """等待 hello(客户端发 {"type":"hello","messages":[...],"summary":"...","speed":1.0,"thinking":"on"})。"""
         try:
             hello = await asyncio.wait_for(ws.receive_json(), timeout=HELLO_TIMEOUT_SECS)
         except TimeoutError:
             logger.warning("[session] 客户端 10s 内未发 hello,按空历史继续")
-            return [], None, ""
+            return [], None, "", None
         if not isinstance(hello, dict) or hello.get("type") != "hello":
             logger.warning("[session] 首条消息不是 hello,按空历史继续")
-            return [], None, ""
+            return [], None, "", None
         messages = hello.get("messages")
         history = [m for m in messages if isinstance(m, dict)] if isinstance(messages, list) else []
         speed = hello.get("speed")
         summary = hello.get("summary") if isinstance(hello.get("summary"), str) else ""
-        return history, (float(speed) if isinstance(speed, (int, float)) and speed > 0 else None), summary
+        raw_thinking = hello.get("thinking")
+        thinking = (
+            raw_thinking.strip().lower()
+            if isinstance(raw_thinking, str) and raw_thinking.strip().lower() in ("on", "off")
+            else None
+        )
+        return (
+            history,
+            (float(speed) if isinstance(speed, (int, float)) and speed > 0 else None),
+            summary,
+            thinking,
+        )
