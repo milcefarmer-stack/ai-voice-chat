@@ -191,6 +191,37 @@ html.is-desktop .titlebar {
   text-overflow: ellipsis;
 }
 
+.compact-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.compact-track {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.compact-track i {
+  display: block;
+  height: 100%;
+  width: 0%;
+  border-radius: 2px;
+  background: var(--accent-grad);
+  transition: width 0.3s ease;
+}
+
+.compact-bar.summarizing .compact-track i {
+  opacity: 0.55;
+}
+
 .config-bar code {
   padding: 1px 5px;
   border-radius: 5px;

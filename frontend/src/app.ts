@@ -13,7 +13,7 @@
 import { InterjectionBuffer } from './interjectionBuffer';
 import { InterruptionStateMachine } from './interruption';
 import { AudioPlayer } from './player';
-import { alignFoldEnd } from './summaryCut';
+import { alignFoldEnd, compactionProgress } from './summaryCut';
 
 (() => {
   'use strict';
@@ -38,6 +38,9 @@ import { alignFoldEnd } from './summaryCut';
   const langSelect = document.getElementById('lang-select') as HTMLSelectElement;
   const speedSelect = document.getElementById('speed-select') as HTMLSelectElement;
 const voiceSelect = document.getElementById('voice-select') as HTMLSelectElement;
+const compactBar = document.getElementById('compact-bar') as HTMLElement;
+const compactFill = document.getElementById('compact-fill') as HTMLElement;
+const compactText = document.getElementById('compact-text') as HTMLElement;
   const thinkingSelect = document.getElementById('thinking-select') as HTMLSelectElement;
   const sttWarning = document.getElementById('stt-warning') as HTMLElement;
   const micSelect = document.getElementById('mic-select') as HTMLSelectElement;
@@ -228,6 +231,21 @@ const voiceSelect = document.getElementById('voice-select') as HTMLSelectElement
    * 旧对话滚动摘要:历史超过 50 条时,把「除最近 40 条以外」的未摘要部分交给后端压成摘要。
    * 摘要与折叠位置随会话持久化,重连/刷新后仍能带上。
    */
+  function updateCompactBar(): void {
+    const pending = Math.max(0, history.length - summarizedUpTo);
+    const p = compactionProgress(pending, SUMMARY_TRIGGER);
+    compactBar.hidden = false;
+    compactBar.classList.toggle('summarizing', summarizing);
+    compactFill.style.width = `${p.percent}%`;
+    compactText.textContent = summarizing
+      ? `旧对话压缩中…（${p.used}/${p.total} 条未归档）`
+      : `记忆压缩 ${p.used}/${p.total} 条` +
+        (p.remaining > 0 ? ` · 还差 ${p.remaining} 条触发` : ' · 即将压缩');
+    compactBar.title =
+      `旧消息超过 ${SUMMARY_TRIGGER} 条自动压成摘要（最近 ${CONTEXT_LIMIT} 条原话保留）\n` +
+      `已归档前 ${summarizedUpTo} 条 · 摘要 ${summary.length} 字`;
+  }
+
   async function maybeSummarize(): Promise<void> {
     if (summarizing) return;
     if (history.length - summarizedUpTo <= SUMMARY_TRIGGER) return;
@@ -236,6 +254,7 @@ const voiceSelect = document.getElementById('voice-select') as HTMLSelectElement
     const chunk = history.slice(summarizedUpTo, foldEnd);
     if (!chunk.length) return;
     summarizing = true;
+    updateCompactBar();
     try {
       const r = await fetch('/api/summary', {
         method: 'POST',
@@ -255,6 +274,7 @@ const voiceSelect = document.getElementById('voice-select') as HTMLSelectElement
       log('warn', `旧对话摘要生成失败(30 秒后重试): ${String(err)}`);
     } finally {
       summarizing = false;
+      updateCompactBar();
     }
   }
 
@@ -273,6 +293,7 @@ const voiceSelect = document.getElementById('voice-select') as HTMLSelectElement
       chatLog.appendChild(div);
     }
     chatLog.scrollTop = chatLog.scrollHeight;
+    updateCompactBar();
   }
 
   // ---------- WebSocket ----------
@@ -396,6 +417,7 @@ const voiceSelect = document.getElementById('voice-select') as HTMLSelectElement
         if (finalText) {
           history.push({ role: 'assistant', content: finalText, ts: Date.now() });
           persistSession();
+          updateCompactBar();
         }
         assistantBubble = null;
         assistantText = '';
@@ -420,6 +442,7 @@ const voiceSelect = document.getElementById('voice-select') as HTMLSelectElement
           // 用户话轮也要进历史/上下文,否则重连和重载后 LLM 只看到助手自己说过的话
           history.push({ role: 'user', content: said, ts: Date.now() });
           persistSession();
+          updateCompactBar();
         }
         setStatus('💭 思考中…');
         break;
@@ -660,8 +683,9 @@ const voiceSelect = document.getElementById('voice-select') as HTMLSelectElement
       history.push(...(d.session.messages || []));
       summary = d.session.summary || '';
       summarizedUpTo = Math.min(Number(d.session.summarizedUpTo) || 0, history.length);
+      renderMessages(history);
+      updateCompactBar();
       if (history.length) {
-        renderMessages(history);
         setStatus(`已恢复上次对话(${history.length} 条)。`);
       }
     } catch (e) {

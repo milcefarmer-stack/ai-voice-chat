@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alignFoldEnd } from '../src/summaryCut';
+import { alignFoldEnd, compactionProgress } from '../src/summaryCut';
 
 const msg = (role: 'user' | 'assistant') => ({ role });
 
@@ -23,5 +23,27 @@ describe('alignFoldEnd', () => {
   it('keeps foldEnd at history length (nothing kept)', () => {
     const history = [msg('user'), msg('assistant')];
     expect(alignFoldEnd(history, 2, 0)).toBe(2);
+  });
+});
+
+describe('compactionProgress', () => {
+  it('computes used/total/remaining for the bar', () => {
+    const p = compactionProgress(12, 34);
+    expect(p).toEqual({ used: 12, total: 35, percent: 34, remaining: 23 });
+  });
+
+  it('caps at 100% once compression should trigger', () => {
+    expect(compactionProgress(40, 34)).toEqual({
+      used: 35,
+      total: 35,
+      percent: 100,
+      remaining: 0,
+    });
+  });
+
+  it('never returns negative or fractional counts', () => {
+    const p = compactionProgress(-3, 34);
+    expect(p.used).toBe(0);
+    expect(p.remaining).toBe(35);
   });
 });

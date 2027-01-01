@@ -15,3 +15,25 @@ export function alignFoldEnd(history: readonly RoleMessage[], foldEnd: number, m
   }
   return end;
 }
+
+export interface CompactionProgress {
+  /** 未归档进摘要的消息条数(含最近保留的原始对话) */
+  used: number;
+  /** 触发压缩的阈值(超过 SUMMARY_TRIGGER 条就压,所以是 +1) */
+  total: number;
+  percent: number;
+  /** 还差几条触发下次摘要 */
+  remaining: number;
+}
+
+/** 对话压缩进度:给右上角进度条用。 */
+export function compactionProgress(unsummarized: number, trigger: number): CompactionProgress {
+  const total = trigger + 1;
+  const used = Math.max(0, Math.min(total, Math.trunc(unsummarized)));
+  return {
+    used,
+    total,
+    percent: Math.round((used / total) * 100),
+    remaining: Math.max(0, total - used),
+  };
+}
