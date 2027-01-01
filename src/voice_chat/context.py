@@ -19,6 +19,7 @@ from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 from .settings import Settings
+from .web_search import WEB_SEARCH_SCHEMA
 
 CONTEXT_MESSAGES = 24  # 原样带入上下文的最近消息条数(约 12 轮对话)
 MEMORY_NOTE = (
@@ -175,7 +176,8 @@ def build_context(
         and _meaningful_message(m["content"])
     ]
     messages += valid[-CONTEXT_MESSAGES:]
-    return LLMContext(messages=messages)
+    # 联网搜索工具:模型自己判断要不要用(FunctionSchema 带 handler,LLM 服务自动注册)
+    return LLMContext(messages=messages, tools=[WEB_SEARCH_SCHEMA])
 
 
 # ---------- DeepSeek latest_reminder(日期/地点/平台/语言元信息) ----------
