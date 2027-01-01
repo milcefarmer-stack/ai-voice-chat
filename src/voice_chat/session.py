@@ -20,7 +20,8 @@ from pipecat.transports.websocket.fastapi import (
 )
 from pipecat.workers.runner import WorkerRunner
 
-from .pipeline import build_context, build_pipeline
+from .context import build_context
+from .pipeline import build_pipeline
 from .serializers import VoiceChatSerializer
 from .services import SherpaEngine
 from .settings import Settings

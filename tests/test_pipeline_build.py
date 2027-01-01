@@ -2,14 +2,15 @@
 
 import pytest
 
-from voice_chat.pipeline import (
+from voice_chat.context import (
     build_context,
-    build_pipeline,
     decorate_turn_messages,
+    is_filler,
     is_short_ack,
     make_latest_reminder,
     with_latest_reminder,
 )
+from voice_chat.pipeline import build_pipeline
 from voice_chat.settings import Settings
 
 
@@ -114,7 +115,7 @@ def test_decorate_turn_adds_time_hint_gap_and_reminder():
     ]
     out = decorate_turn_messages(msgs, now=datetime(2027, 1, 1, 12, 20), gap_seconds=11 * 3600)
     texts = [m["content"] for m in out if m["role"] == "system"]
-    assert any(t.startswith("时间提示:现在是 12:20") for t in texts)
+    assert any(t.startswith("<time>") and "现在是 12:20" in t for t in texts)
     assert any("11 小时" in t for t in texts)
     assert any("答应或认可" in t for t in texts)
     # latest_reminder 必须紧挨最后一条 user
@@ -133,7 +134,7 @@ def test_decorate_turn_replaces_previous_dynamic_notes():
     ]
     first = decorate_turn_messages(msgs, now=datetime(2027, 1, 1, 12, 20), gap_seconds=4000)
     second = decorate_turn_messages(first, now=datetime(2027, 1, 1, 12, 30), gap_seconds=600)
-    hints = [m for m in second if m["role"] == "system" and m["content"].startswith("时间提示:")]
+    hints = [m for m in second if m["role"] == "system" and m["content"].startswith("<time>")]
     assert len(hints) == 1
     assert "12:30" in hints[0]["content"]
     assert "约 10 分钟" in hints[0]["content"]
@@ -150,7 +151,7 @@ def test_decorate_turn_omits_time_hint_in_normal_chitchat():
     ]
     out = decorate_turn_messages(msgs, now=datetime(2027, 1, 1, 12, 30), gap_seconds=30)
     assert not any(
-        m["role"] == "system" and m["content"].startswith("时间提示:") for m in out
+        m["role"] == "system" and m["content"].startswith("<time>") for m in out
     )
     # 日期元信息仍在
     assert out[-2]["role"] == "latest_reminder"
@@ -165,7 +166,7 @@ def test_decorate_turn_time_hint_when_asked():
         {"role": "user", "content": "现在几点了"},
     ]
     out = decorate_turn_messages(msgs, now=datetime(2027, 1, 1, 12, 30), gap_seconds=30)
-    hints = [m for m in out if m["role"] == "system" and m["content"].startswith("时间提示:")]
+    hints = [m for m in out if m["role"] == "system" and m["content"].startswith("<time>")]
     assert len(hints) == 1 and "12:30" in hints[0]["content"]
 
 
@@ -180,8 +181,6 @@ def test_is_short_ack():
 
 
 def test_is_filler_only_matches_pure_interjections():
-    from voice_chat.pipeline import is_filler
-
     assert is_filler("嗯。")
     assert is_filler("嗯嗯")
     assert is_filler("啊")
@@ -241,8 +240,8 @@ def test_context_seeds_system_prompt_and_history(settings):
     _, _, ctx = _make(settings)
     roles = [m["role"] for m in ctx.messages]
     assert roles[0] == "system"
-    # 人设原样,不往高优先级 system prompt 里追加纪律
-    assert ctx.messages[0]["content"] == "你是小暖"
+    # 人设包在 <persona> 里,不往高优先级 system prompt 里追加纪律
+    assert ctx.messages[0]["content"] == "<persona>\n你是小暖\n</persona>"
     assert roles[-1] == "user"
     assert ctx.messages[-1]["content"] == "你好"
 
@@ -269,6 +268,25 @@ def test_context_prepends_summary_before_recent_messages(settings):
     assert len(ctx.messages) == 1 + 1 + 24
 
 
+def test_context_uses_tagged_boundaries(settings):
+    """人设/记忆/提醒/时间各自用标签包住,模型能一眼分清边界。"""
+    from datetime import datetime
+
+    ctx = build_context(settings, [{"role": "user", "content": "你好"}], "用户喜欢喝美式。")
+    assert ctx.messages[0]["content"].startswith("<persona>")
+    memory = ctx.messages[1]["content"]
+    assert memory.startswith("<memory>")
+    assert "<summary>用户喜欢喝美式。</summary>" in memory
+    assert "<note>" in memory
+    out = decorate_turn_messages(
+        [{"role": "user", "content": "现在几点"}],
+        now=datetime(2027, 1, 1, 12, 20),
+        gap_seconds=30,
+    )
+    time_msg = next(m for m in out if m["content"].startswith("<time>"))
+    assert time_msg["content"].endswith("</time>")
+
+
 def test_context_ignores_blank_summary(settings):
     ctx = build_context(settings, [{"role": "user", "content": "你好"}], "   ")
     assert [m["role"] for m in ctx.messages] == ["system", "user"]
@@ -279,47 +297,50 @@ def test_context_ignores_non_chat_roles(settings):
     assert len(ctx.messages) == 1  # 只有我们自己的 system
 
 
-def test_context_adds_reminder_when_last_replies_are_similar(settings):
-    history = [
+def test_decorate_adds_reminder_when_last_replies_are_similar():
+    msgs = [
         {"role": "assistant", "content": "上班确实挺累的,一天坐八小时,朋友也难找。"},
         {"role": "user", "content": "就是。"},
         {"role": "assistant", "content": "上班确实挺累的,一天坐八小时,朋友也难找了。"},
+        {"role": "user", "content": "那咋办"},
     ]
-    ctx = build_context(settings, history)
-    assert ctx.messages[-1]["role"] == "system"
-    assert "换个说法" in ctx.messages[-1]["content"]
+    out = decorate_turn_messages(msgs)
+    notes = [m for m in out if m["role"] == "system" and "换个说法" in m["content"]]
+    assert len(notes) == 1
+    assert notes[0]["content"].startswith("<reminder>")
 
 
-def test_context_no_reminder_when_replies_differ(settings):
-    history = [
+def test_decorate_no_reminder_when_replies_differ():
+    msgs = [
         {"role": "assistant", "content": "今天做了什么好吃的呀？"},
         {"role": "user", "content": "随便聊聊。"},
         {"role": "assistant", "content": "那你现在最想聊哪方面呢？"},
+        {"role": "user", "content": "随便"},
     ]
-    ctx = build_context(settings, history)
-    assert all("换个说法" not in m["content"] for m in ctx.messages)
+    out = decorate_turn_messages(msgs)
+    assert all("换个说法" not in m["content"] for m in out)
 
 
-def test_context_adds_reminder_when_last_reply_reuses_old_phrases(settings):
-    history = [
+def test_decorate_adds_reminder_when_last_reply_reuses_old_phrases():
+    msgs = [
         {"role": "assistant", "content": "上班确实累呀,一天坐八小时,朋友也难找。"},
         {"role": "user", "content": "嗯。"},
         {"role": "assistant", "content": "那你平时怎么放松呀？"},
         {"role": "user", "content": "还好。"},
         {"role": "assistant", "content": "上班确实累呀,坐一天八小时真的挺闷的。"},
+        {"role": "user", "content": "那咋办"},
     ]
-    ctx = build_context(settings, history)
-    assert ctx.messages[-1]["role"] == "system"
-    assert "换个说法" in ctx.messages[-1]["content"]
+    out = decorate_turn_messages(msgs)
+    assert any(m["role"] == "system" and "换个说法" in m["content"] for m in out)
 
 
-def test_context_adds_stop_topic_reminder(settings):
-    history = [
+def test_decorate_adds_stop_topic_reminder():
+    msgs = [
         {"role": "assistant", "content": "上班确实挺累的。"},
         {"role": "user", "content": "行了，别说这个了，我喝川贝枇杷膏要吐。"},
     ]
-    ctx = build_context(settings, history)
-    assert any(m["role"] == "system" and "别再提" in m["content"] for m in ctx.messages)
+    out = decorate_turn_messages(msgs)
+    assert any(m["role"] == "system" and "别再提" in m["content"] for m in out)
 
 
 def test_context_drops_punctuation_only_noise(settings):
