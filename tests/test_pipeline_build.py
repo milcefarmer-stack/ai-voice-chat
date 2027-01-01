@@ -6,6 +6,7 @@ from voice_chat.context import (
     build_context,
     decorate_turn_messages,
     is_filler,
+    is_noise,
     is_short_ack,
     make_latest_reminder,
     with_latest_reminder,
@@ -193,6 +194,82 @@ def test_is_filler_only_matches_pure_interjections():
     assert not is_filler("上班好累")
     assert not is_filler("嗯，今天去哪玩")
     assert not is_filler("")
+
+
+def test_is_noise_covers_empty_punctuation_and_interjections():
+    assert is_noise(".")
+    assert is_noise("…")
+    assert is_noise("  。，")
+    assert is_noise("")
+    assert is_noise("嗯")
+    assert not is_noise("好啊")
+    assert not is_noise("上班好累")
+
+
+class _RecordingRouter:
+    """把 ClientMessageRouter 的下行帧记下来,不往下游传。"""
+
+    def make(self):
+        from voice_chat.pipeline import ClientMessageRouter
+
+        pushed = []
+
+        class _Router(ClientMessageRouter):
+            async def push_frame(self, frame, direction=None):
+                pushed.append(frame)
+
+        return _Router(), pushed
+
+
+async def test_router_ignores_punctuation_only_typed_text():
+    from pipecat.processors.frame_processor import FrameDirection
+
+    from voice_chat.serializers import ClientTextFrame
+
+    router, pushed = _RecordingRouter().make()
+    await router.process_frame(ClientTextFrame("."), FrameDirection.DOWNSTREAM)
+    assert pushed == []
+    await router.process_frame(ClientTextFrame("上班好累"), FrameDirection.DOWNSTREAM)
+    # 正常打字:发用户文本 + 提议话轮开始/结束
+    assert len(pushed) == 4
+
+
+async def test_stt_service_ignores_punctuation_only_transcript():
+    from pipecat.processors.frame_processor import FrameDirection
+
+    from voice_chat.pipeline import UtteranceSTTService
+    from voice_chat.serializers import ClientUtteranceFrame
+
+    class _DotStt:
+        async def transcribe(self, _audio, _rate):
+            return "."
+
+    pushed = []
+
+    class _Svc(UtteranceSTTService):
+        async def push_frame(self, frame, direction=None):
+            pushed.append(frame)
+
+    svc = _Svc(_DotStt())
+    await svc.process_frame(
+        ClientUtteranceFrame(audio=b"\x00\x00", sample_rate=16000),
+        FrameDirection.DOWNSTREAM,
+    )
+    # 只有一条 notice 提示,没有话轮提议
+    assert len(pushed) == 1
+    assert pushed[0].message["type"] == "notice"
+
+
+def test_decorate_detects_paraphrased_repeat():
+    """ASR 变体后的改述复读也要触发提醒(原来 4 字成段复用才认)。"""
+    msgs = [
+        {"role": "assistant", "content": "清食呀,蛋白质加谷物加西兰花,挺健康的嘛。"},
+        {"role": "user", "content": "还行。"},
+        {"role": "assistant", "content": "哈哈轻食呀,蛋白质加西兰花那套,挺健康的。"},
+        {"role": "user", "content": "还可以。"},
+    ]
+    out = decorate_turn_messages(msgs)
+    assert any(m["role"] == "system" and "换个说法" in m["content"] for m in out)
 
 
 def test_latest_reminder_format():

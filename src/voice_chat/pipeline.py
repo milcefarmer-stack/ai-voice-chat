@@ -44,7 +44,7 @@ from pipecat.turns.user_start import ExternalUserTurnStartStrategy
 from pipecat.turns.user_stop import ExternalUserTurnStopStrategy
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
-from .context import LatestReminderInjector, is_filler
+from .context import LatestReminderInjector, is_noise
 from .serializers import ClientInterruptFrame, ClientTextFrame, ClientUtteranceFrame
 from .services import create_stt_service, create_tts_service
 from .settings import Settings
@@ -71,6 +71,9 @@ class ClientMessageRouter(FrameProcessor):
             return
 
         if isinstance(frame, ClientTextFrame):
+            if is_noise(frame.content):
+                logger.info(f"[router] 打字内容是标点/语气噪音,不发起话轮: {frame.content!r}")
+                return
             await self.push_frame(client_message("user_text", content=frame.content))
             await self.push_frame(ProposedUserStartedSpeakingFrame())
             await self.push_frame(TranscriptionFrame(frame.content, "user", ""))
@@ -107,7 +110,7 @@ class UtteranceSTTService(FrameProcessor):
             await self.push_frame(client_message("notice", message="没听清,请再说一次。"))
             return
 
-        if is_filler(text):
+        if is_noise(text):
             logger.info(f"[stt] 纯语气词/碎片,不发起话轮: {text!r}")
             await self.push_frame(client_message("notice", message="嗯,我在听。"))
             return

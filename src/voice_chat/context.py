@@ -96,6 +96,15 @@ def is_filler(text: str) -> bool:
     return all(ch in _INTERJECTIONS for ch in bare)
 
 
+def is_noise(text: str) -> bool:
+    """不该发起话轮的内容:空、纯标点/符号、或只有一两个语气字。
+
+    「.」「…」这类识别残片以前会被当成一轮话(模型只好接着上一轮复述),
+    打字路径也一样,统一在这里拦掉。
+    """
+    return not _meaningful_message(text) or is_filler(text)
+
+
 def _bare(text: str) -> str:
     return _PUNCT_RE.sub("", text or "")
 
@@ -121,7 +130,7 @@ def _looks_like_repeat(prev: str, last: str) -> bool:
     return False
 
 
-def _repeats_earlier_phrases(earlier: list[str], last: str, n: int = 4, min_hits: int = 2) -> bool:
+def _repeats_earlier_phrases(earlier: list[str], last: str, n: int = 3, min_hits: int = 2) -> bool:
     """最近这条助手回复里,是否成段复用了更早回复里的说法(模板句/旧处境)。"""
     text = _bare(last)
     if len(text) < n or not earlier:
@@ -279,7 +288,7 @@ def decorate_turn_messages(
     if len(assistant_texts) >= 2:
         repeat = _looks_like_repeat(
             assistant_texts[-2], assistant_texts[-1]
-        ) or _repeats_earlier_phrases(assistant_texts[:-1], assistant_texts[-1])
+        ) or _repeats_earlier_phrases(assistant_texts[:-1][-4:], assistant_texts[-1])
     if repeat:
         notes.append(_tagged_message(REMINDER_TAG, REPEAT_REMINDER))
     if _STOP_TOPIC_RE.search(last_user):
