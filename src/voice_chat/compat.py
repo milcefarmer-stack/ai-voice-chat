@@ -27,7 +27,14 @@ from .services import (
 )
 from .services.sherpa_engine import _decode_wav, _f32_to_pcm16
 from .settings import PROJECT_ROOT, Settings, clamp_speed
-from .soul import SoulError, load_soul, save_soul
+from .soul import (
+    SoulError,
+    active_name,
+    delete_soul,
+    list_souls,
+    save_soul,
+    set_active,
+)
 from .summary import SummaryError, summarize_conversation
 
 # 前端(浏览器/桌面壳)上报的排查日志落盘位置;测试可用 monkeypatch 替换
@@ -395,25 +402,37 @@ class CompatApi:
         self._store.delete(session_id)
         return JSONResponse({"ok": True})
 
-    # ---------- /api/soul(人设文件 soul.md) ----------
+    # ---------- /api/souls(多个人设文件) ----------
 
-    def soul_get(self) -> JSONResponse:
-        return JSONResponse(
-            {
-                "soul": load_soul(self._settings.llm.system_prompt),
-                "path": "soul.md",
-            }
-        )
+    def souls_list(self) -> JSONResponse:
+        return JSONResponse({"active": active_name(), "souls": list_souls()})
 
-    def soul_save(self, body: dict[str, Any]) -> JSONResponse:
+    def soul_save(self, name: str, body: dict[str, Any]) -> JSONResponse:
         text = body.get("soul")
         if not isinstance(text, str):
             raise HTTPException(status_code=400, detail="缺少人设内容")
         try:
-            saved = save_soul(text)
+            saved = save_soul(name, text)
         except SoulError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
-        return JSONResponse({"ok": True, "soul": saved})
+        return JSONResponse({"ok": True, "soul": saved, "active": active_name()})
+
+    def soul_delete(self, name: str) -> JSONResponse:
+        try:
+            active = delete_soul(name)
+        except SoulError as e:
+            raise HTTPException(status_code=404, detail=str(e)) from e
+        return JSONResponse({"ok": True, "active": active})
+
+    def soul_set_active(self, body: dict[str, Any]) -> JSONResponse:
+        name = body.get("name")
+        if not isinstance(name, str):
+            raise HTTPException(status_code=400, detail="缺少人设名称")
+        try:
+            active = set_active(name)
+        except SoulError as e:
+            raise HTTPException(status_code=404, detail=str(e)) from e
+        return JSONResponse({"ok": True, "active": active})
 
 
 def _clean_title(title: Any) -> str | None:

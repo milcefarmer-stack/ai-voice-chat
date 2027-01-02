@@ -211,18 +211,25 @@ def test_history_save_and_get_keep_summary(client, tmp_path):
     assert got2["summarizedUpTo"] == 0
 
 
-def test_soul_api_get_and_put(client, monkeypatch, tmp_path):
+def test_souls_api_list_save_switch_delete(client, monkeypatch, tmp_path):
     import voice_chat.soul as soul_module
 
-    soul_file = tmp_path / "soul.md"
-    monkeypatch.setattr(soul_module, "SOUL_PATH", soul_file)
-    r = client.get("/api/soul")
-    assert r.status_code == 200
-    assert "soul" in r.json()
-    r2 = client.put("/api/soul", json={"soul": "你是测试人设。"})
+    monkeypatch.setattr(soul_module, "SOULS_DIR", tmp_path / "souls")
+    monkeypatch.setattr(soul_module, "LEGACY_SOUL_PATH", tmp_path / "soul.md")
+    # 新建两个人设,第一个自动成为当前
+    r1 = client.put("/api/souls/pama", json={"soul": "你是 PAMA。"})
+    assert r1.status_code == 200
+    r2 = client.put("/api/souls/小猫", json={"soul": "你是一只猫。"})
     assert r2.status_code == 200
-    assert r2.json()["soul"] == "你是测试人设。"
-    assert soul_file.read_text(encoding="utf-8").strip() == "你是测试人设。"
-    assert client.get("/api/soul").json()["soul"] == "你是测试人设。"
-    # 空内容 400
-    assert client.put("/api/soul", json={"soul": "  "}).status_code == 400
+    got = client.get("/api/souls").json()
+    assert got["active"] == "pama"
+    assert [s["name"] for s in got["souls"]] == ["pama", "小猫"]
+    # 切换当前人设
+    assert client.put("/api/souls/active", json={"name": "小猫"}).json()["active"] == "小猫"
+    assert client.get("/api/souls").json()["active"] == "小猫"
+    # 删除当前人设 → 自动切到剩下的
+    assert client.delete("/api/souls/小猫").json()["active"] == "pama"
+    # 空内容 / 坏名字 400
+    assert client.put("/api/souls/pama", json={"soul": "  "}).status_code == 400
+    assert client.put("/api/souls/bad:name", json={"soul": "x"}).status_code == 400
+    assert client.put("/api/souls/active", json={"name": "不存在"}).status_code == 404

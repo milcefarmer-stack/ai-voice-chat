@@ -339,6 +339,29 @@ html.is-desktop .titlebar {
   font-size: 11px;
 }
 
+.soul-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.soul-row select,
+.soul-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.soul-row select {
+  flex: 0 0 40%;
+}
+
 .soul-text {
   min-height: 190px;
   max-height: 36vh;

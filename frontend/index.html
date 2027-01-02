@@ -53,12 +53,19 @@
 
     <section id="soul-panel" class="soul-panel" hidden>
       <div class="soul-head">
-        <span>人设 · soul.md</span>
+        <span>人设 · souls/</span>
         <span id="soul-msg" class="soul-msg"></span>
+      </div>
+      <div class="soul-row">
+        <select id="soul-select" title="选择要编辑的人设"></select>
+        <input id="soul-new-name" type="text" maxlength="24" placeholder="新人设名称" />
+        <button id="soul-new" class="ghost" title="新建人设">新建</button>
+        <button id="soul-delete" class="ghost" title="删除当前选中的人设">删除</button>
       </div>
       <textarea id="soul-text" class="soul-text" spellcheck="false" placeholder="写给助手的人设…"></textarea>
       <div class="soul-actions">
-        <button id="soul-save" class="primary">保存并重连</button>
+        <button id="soul-save" class="primary">保存</button>
+        <button id="soul-apply" class="primary" title="设为当前人设并重连生效">设为当前并重连</button>
         <button id="soul-cancel" class="ghost">取消</button>
       </div>
     </section>

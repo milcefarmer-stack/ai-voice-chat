@@ -48,8 +48,13 @@ const compactText = document.getElementById('compact-text') as HTMLElement;
   const historyPanel = document.getElementById('history-panel') as HTMLElement;
   const soulBtn = document.getElementById('soul-btn') as HTMLButtonElement;
   const soulPanel = document.getElementById('soul-panel') as HTMLElement;
+  const soulSelect = document.getElementById('soul-select') as HTMLSelectElement;
+  const soulNewName = document.getElementById('soul-new-name') as HTMLInputElement;
+  const soulNew = document.getElementById('soul-new') as HTMLButtonElement;
+  const soulDelete = document.getElementById('soul-delete') as HTMLButtonElement;
   const soulText = document.getElementById('soul-text') as HTMLTextAreaElement;
   const soulSave = document.getElementById('soul-save') as HTMLButtonElement;
+  const soulApply = document.getElementById('soul-apply') as HTMLButtonElement;
   const soulCancel = document.getElementById('soul-cancel') as HTMLButtonElement;
   const soulMsg = document.getElementById('soul-msg') as HTMLElement;
   const historyListEl = document.createElement('div');
@@ -635,51 +640,154 @@ const compactText = document.getElementById('compact-text') as HTMLElement;
     if (!historyPanel.hidden) void refreshHistoryList();
   });
 
+  type SoulItem = { name: string; content: string };
+  let soulList: SoulItem[] = [];
+  let activeSoul = '';
+
+  function renderSoulOptions(selectName?: string): void {
+    const keep = selectName ?? soulSelect.value;
+    soulSelect.innerHTML = '';
+    for (const s of soulList) {
+      const o = document.createElement('option');
+      o.value = s.name;
+      o.textContent = s.name + (s.name === activeSoul ? '（当前）' : '');
+      soulSelect.appendChild(o);
+    }
+    if (keep && soulList.some((s) => s.name === keep)) soulSelect.value = keep;
+    const cur = soulList.find((s) => s.name === soulSelect.value);
+    soulText.value = cur ? cur.content : '';
+  }
+
+  async function refreshSouls(): Promise<void> {
+    const r = await fetch('/api/souls');
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = (await r.json()) as { active?: string; souls?: SoulItem[] };
+    soulList = Array.isArray(d.souls) ? d.souls : [];
+    activeSoul = d.active || '';
+  }
+
   async function openSoulEditor(): Promise<void> {
     try {
-      const r = await fetch('/api/soul');
-      const d = (await r.json()) as { soul?: string };
-      soulText.value = d.soul || '';
+      await refreshSouls();
       soulMsg.textContent = '';
       soulPanel.hidden = false;
       historyPanel.hidden = true;
+      renderSoulOptions(activeSoul);
       soulText.focus();
     } catch (err) {
       setStatus('❌ 读取人设失败:' + String(err));
     }
   }
 
-  async function saveSoulEditor(): Promise<void> {
+  function newSoul(): void {
+    const name = soulNewName.value.trim();
+    if (!name) {
+      soulMsg.textContent = '先输入新人设名称';
+      return;
+    }
+    if (soulList.some((s) => s.name === name)) {
+      soulMsg.textContent = '同名的人设已经有了';
+      return;
+    }
+    soulList.push({ name, content: '' });
+    soulNewName.value = '';
+    renderSoulOptions(name);
+    soulMsg.textContent = '新建中,写好人设后点保存';
+    soulText.focus();
+  }
+
+  async function persistSoul(): Promise<boolean> {
+    const name = soulSelect.value;
+    if (!name) {
+      soulMsg.textContent = '先新建或选择一个人设';
+      return false;
+    }
     const text = soulText.value.trim();
     if (!text) {
       soulMsg.textContent = '人设不能为空';
-      return;
+      return false;
     }
     soulSave.disabled = true;
+    soulApply.disabled = true;
     try {
-      const r = await fetch('/api/soul', {
+      const r = await fetch('/api/souls/' + encodeURIComponent(name), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ soul: text }),
       });
-      const d = (await r.json().catch(() => ({}))) as { detail?: string };
+      const d = (await r.json().catch(() => ({}))) as { detail?: string; active?: string };
       if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
-      soulPanel.hidden = true;
-      log('info', `人设已保存(${text.length} 字),重连生效`);
-      setStatus('人设已保存,重连生效…');
-      connect();
+      const entry = soulList.find((s) => s.name === name);
+      if (entry) entry.content = text;
+      if (typeof d.active === 'string') activeSoul = d.active;
+      soulMsg.textContent = `已保存「${name}」`;
+      log('info', `人设「${name}」已保存(${text.length} 字)`);
+      return true;
     } catch (err) {
       soulMsg.textContent = `保存失败:${err instanceof Error ? err.message : String(err)}`;
+      return false;
     } finally {
       soulSave.disabled = false;
+      soulApply.disabled = false;
+    }
+  }
+
+  async function applySoul(): Promise<void> {
+    const name = soulSelect.value;
+    if (!(await persistSoul())) return;
+    try {
+      const r = await fetch('/api/souls/active', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      activeSoul = name;
+      soulPanel.hidden = true;
+      log('info', `当前人设切换为「${name}」,重连生效`);
+      setStatus(`当前人设:${name},重连生效…`);
+      connect();
+    } catch (err) {
+      soulMsg.textContent = `切换失败:${err instanceof Error ? err.message : String(err)}`;
+    }
+  }
+
+  async function deleteSoul(): Promise<void> {
+    const name = soulSelect.value;
+    if (!name) return;
+    if (!window.confirm(`删除人设「${name}」?`)) return;
+    try {
+      const r = await fetch('/api/souls/' + encodeURIComponent(name), { method: 'DELETE' });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      await refreshSouls();
+      renderSoulOptions(activeSoul);
+      soulMsg.textContent = `已删除「${name}」`;
+      log('info', `人设「${name}」已删除`);
+    } catch (err) {
+      soulMsg.textContent = `删除失败:${err instanceof Error ? err.message : String(err)}`;
     }
   }
 
   soulBtn.addEventListener('click', () => void openSoulEditor());
+  soulSelect.addEventListener('change', () => {
+    renderSoulOptions(soulSelect.value);
+    soulMsg.textContent =
+      soulSelect.value === activeSoul ? '' : `当前生效的是「${activeSoul}」`;
+  });
+  soulNew.addEventListener('click', newSoul);
+  soulDelete.addEventListener('click', () => void deleteSoul());
   soulCancel.addEventListener('click', () => {
     soulPanel.hidden = true;
   });
-  soulSave.addEventListener('click', () => void saveSoulEditor());
+  soulSave.addEventListener('click', () => {
+    void persistSoul().then((ok) => {
+      if (ok && soulSelect.value === activeSoul) {
+        soulPanel.hidden = true;
+        connect();
+      }
+    });
+  });
+  soulApply.addEventListener('click', () => void applySoul());
 
   historyListEl.addEventListener('click', async (e) => {
     const target = e.target as HTMLElement;
