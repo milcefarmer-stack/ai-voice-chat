@@ -46,6 +46,12 @@ const compactText = document.getElementById('compact-text') as HTMLElement;
   const micSelect = document.getElementById('mic-select') as HTMLSelectElement;
   const historyBtn = document.getElementById('history-btn') as HTMLButtonElement;
   const historyPanel = document.getElementById('history-panel') as HTMLElement;
+  const soulBtn = document.getElementById('soul-btn') as HTMLButtonElement;
+  const soulPanel = document.getElementById('soul-panel') as HTMLElement;
+  const soulText = document.getElementById('soul-text') as HTMLTextAreaElement;
+  const soulSave = document.getElementById('soul-save') as HTMLButtonElement;
+  const soulCancel = document.getElementById('soul-cancel') as HTMLButtonElement;
+  const soulMsg = document.getElementById('soul-msg') as HTMLElement;
   const historyListEl = document.createElement('div');
   historyListEl.className = 'history-list';
   historyPanel.appendChild(historyListEl);
@@ -628,6 +634,52 @@ const compactText = document.getElementById('compact-text') as HTMLElement;
     historyPanel.hidden = !historyPanel.hidden;
     if (!historyPanel.hidden) void refreshHistoryList();
   });
+
+  async function openSoulEditor(): Promise<void> {
+    try {
+      const r = await fetch('/api/soul');
+      const d = (await r.json()) as { soul?: string };
+      soulText.value = d.soul || '';
+      soulMsg.textContent = '';
+      soulPanel.hidden = false;
+      historyPanel.hidden = true;
+      soulText.focus();
+    } catch (err) {
+      setStatus('❌ 读取人设失败:' + String(err));
+    }
+  }
+
+  async function saveSoulEditor(): Promise<void> {
+    const text = soulText.value.trim();
+    if (!text) {
+      soulMsg.textContent = '人设不能为空';
+      return;
+    }
+    soulSave.disabled = true;
+    try {
+      const r = await fetch('/api/soul', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ soul: text }),
+      });
+      const d = (await r.json().catch(() => ({}))) as { detail?: string };
+      if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
+      soulPanel.hidden = true;
+      log('info', `人设已保存(${text.length} 字),重连生效`);
+      setStatus('人设已保存,重连生效…');
+      connect();
+    } catch (err) {
+      soulMsg.textContent = `保存失败:${err instanceof Error ? err.message : String(err)}`;
+    } finally {
+      soulSave.disabled = false;
+    }
+  }
+
+  soulBtn.addEventListener('click', () => void openSoulEditor());
+  soulCancel.addEventListener('click', () => {
+    soulPanel.hidden = true;
+  });
+  soulSave.addEventListener('click', () => void saveSoulEditor());
 
   historyListEl.addEventListener('click', async (e) => {
     const target = e.target as HTMLElement;

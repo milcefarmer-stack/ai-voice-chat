@@ -17,6 +17,7 @@ from .history import HistoryStore
 from .services import MiliEngine, SherpaEngine
 from .session import VoiceChatSession
 from .settings import PROJECT_ROOT, Settings
+from .soul import SOUL_PATH
 
 load_dotenv(PROJECT_ROOT / ".env")
 
@@ -56,6 +57,7 @@ def create_app(
                 tts_engine.close()
 
     app = FastAPI(title="ai-voice-chat (pipecat)", lifespan=lifespan)
+    app.state.soul_path = SOUL_PATH
 
     @app.middleware("http")
     async def _no_store_frontend(request, call_next):
@@ -111,6 +113,14 @@ def create_app(
     @app.post("/api/summary")
     def api_summary(body: Annotated[dict, Body()] = None) -> object:
         return compat.summarize(body or {})
+
+    @app.get("/api/soul")
+    def api_soul_get() -> object:
+        return compat.soul_get()
+
+    @app.put("/api/soul")
+    def api_soul_save(body: Annotated[dict, Body()] = None) -> object:
+        return compat.soul_save(body or {})
 
     # ---------- 静态托管(前端构建产物 + VAD/ONNX vendor 资源) ----------
     if VENDOR_DIR.is_dir():

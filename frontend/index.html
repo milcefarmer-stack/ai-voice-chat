@@ -25,6 +25,12 @@
         <div id="status" class="status">正在加载…</div>
         <div class="mic-meter" aria-hidden="true"><i id="mic-level"></i></div>
       </div>
+      <button id="soul-btn" class="icon-btn" title="人设（soul.md）" aria-label="人设设置">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 20h9" />
+          <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+        </svg>
+      </button>
       <button id="history-btn" class="icon-btn" title="历史对话" aria-label="历史对话">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M3 12a9 9 0 1 0 3-6.7" />
@@ -44,6 +50,18 @@
     <section id="chat-log" class="chat-log" aria-live="polite"></section>
 
     <section id="history-panel" class="history-panel" hidden></section>
+
+    <section id="soul-panel" class="soul-panel" hidden>
+      <div class="soul-head">
+        <span>人设 · soul.md</span>
+        <span id="soul-msg" class="soul-msg"></span>
+      </div>
+      <textarea id="soul-text" class="soul-text" spellcheck="false" placeholder="写给助手的人设…"></textarea>
+      <div class="soul-actions">
+        <button id="soul-save" class="primary">保存并重连</button>
+        <button id="soul-cancel" class="ghost">取消</button>
+      </div>
+    </section>
 
     <footer class="composer">
       <div class="input-row">

@@ -25,6 +25,7 @@ from .pipeline import build_pipeline
 from .serializers import VoiceChatSerializer
 from .services import SherpaEngine, mili_voices
 from .settings import Settings
+from .soul import load_soul
 
 HELLO_TIMEOUT_SECS = 10.0
 
@@ -53,7 +54,11 @@ class VoiceChatSession:
             "thinking": {"type": "enabled"}
         }
         context: LLMContext = build_context(
-            settings, history, summary, with_tools=not thinking_enabled
+            settings,
+            history,
+            summary,
+            with_tools=not thinking_enabled,
+            system_prompt=load_soul(settings.llm.system_prompt),
         )
         if thinking_enabled:
             logger.warning(

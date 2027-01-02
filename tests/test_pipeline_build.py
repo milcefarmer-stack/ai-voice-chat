@@ -459,3 +459,10 @@ def test_pipeline_builds_without_stt_tts_when_nothing_available():
     assert not _has(names, "UtteranceSTTService")
     assert not _has(names, "SentenceTTSSpeaker")
     assert _has(names, "ClientMessageRouter")
+
+
+def test_context_accepts_soul_prompt_override(settings):
+    ctx = build_context(
+        settings, [{"role": "user", "content": "你好"}], system_prompt="新人设:你是一只猫。"
+    )
+    assert ctx.messages[0]["content"] == "<persona>\n新人设:你是一只猫。\n</persona>"

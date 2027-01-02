@@ -154,15 +154,16 @@ def build_context(
     summary: str | None = None,
     *,
     with_tools: bool = True,
+    system_prompt: str | None = None,
 ) -> LLMContext:
     """会话种子上下文:<persona> + <memory> + 最近 CONTEXT_MESSAGES 条原话。
 
     人设原样包在 <persona> 里(高优先级只放「你是谁」),旧对话摘要包在
     <memory> 里;复读/停话题/短应答等提醒不在这里,由每轮动态注入。
+    system_prompt 不传时用 settings.llm.system_prompt(会话可传 soul.md 的内容)。
     """
-    messages: list[dict] = [
-        {"role": "system", "content": _wrap(PERSONA_TAG, settings.llm.system_prompt)}
-    ]
+    persona = system_prompt if system_prompt is not None else settings.llm.system_prompt
+    messages: list[dict] = [{"role": "system", "content": _wrap(PERSONA_TAG, persona)}]
     if summary and summary.strip():
         memory = (
             f"<{MEMORY_TAG}>\n"

@@ -27,6 +27,7 @@ from .services import (
 )
 from .services.sherpa_engine import _decode_wav, _f32_to_pcm16
 from .settings import PROJECT_ROOT, Settings, clamp_speed
+from .soul import SoulError, load_soul, save_soul
 from .summary import SummaryError, summarize_conversation
 
 # 前端(浏览器/桌面壳)上报的排查日志落盘位置;测试可用 monkeypatch 替换
@@ -393,6 +394,26 @@ class CompatApi:
     def history_delete(self, session_id: str) -> JSONResponse:
         self._store.delete(session_id)
         return JSONResponse({"ok": True})
+
+    # ---------- /api/soul(人设文件 soul.md) ----------
+
+    def soul_get(self) -> JSONResponse:
+        return JSONResponse(
+            {
+                "soul": load_soul(self._settings.llm.system_prompt),
+                "path": "soul.md",
+            }
+        )
+
+    def soul_save(self, body: dict[str, Any]) -> JSONResponse:
+        text = body.get("soul")
+        if not isinstance(text, str):
+            raise HTTPException(status_code=400, detail="缺少人设内容")
+        try:
+            saved = save_soul(text)
+        except SoulError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        return JSONResponse({"ok": True, "soul": saved})
 
 
 def _clean_title(title: Any) -> str | None:
